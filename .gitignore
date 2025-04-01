@@ -1,0 +1,6 @@
+poc/poc/spiders/eit.json
+config.yaml
+eit.yaml
+venv
+.vscode
+__pycache__

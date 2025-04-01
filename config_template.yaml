@@ -1,0 +1,56 @@
+# Starting URLs for the scraper
+start_urls:
+  - "PLACEHOLDER_START_URL"
+
+# Default headers to use for all requests
+default_headers:
+  User-Agent: "PLACEHOLDER_USER_AGENT"
+  Accept-Language: "PLACEHOLDER_ACCEPT_LANGUAGE"
+  Accept-Encoding: "PLACEHOLDER_ACCEPT_ENCODING"
+  Referer: "PLACEHOLDER_REFERER"
+  Connection: "PLACEHOLDER_CONNECTION"
+
+# Configuration for Level 1
+level_0:
+  headers: {} # Optional: override default headers for level 1
+  block:
+    type: "xpath" # Supported types: "xpath" (or "regex" if needed)
+    container: "PLACEHOLDER_CONTAINER_EXPRESSION"
+    attributes:
+      attribute1: "PLACEHOLDER_ATTRIBUTE_EXPRESSION"
+      attribute2: "PLACEHOLDER_ATTRIBUTE_EXPRESSION"
+    next_level_url: "PLACEHOLDER_NEXT_LEVEL_URL_EXPRESSION" # URL to follow for next level, if any
+  pagination:
+    enabled: PLACEHOLDER_BOOLEAN # true or false
+    type: "xpath" # Supported types: "xpath" (or "regex" if needed)
+    next_page: "PLACEHOLDER_PAGINATION_EXPRESSION"
+
+# Additional levels can be added following the same pattern
+# level_x:
+#   headers: {}
+#   block:
+#     type: "xpath"
+#     container: "PLACEHOLDER_CONTAINER_EXPRESSION"
+#     attributes:
+#       attribute1: "PLACEHOLDER_ATTRIBUTE_EXPRESSION"
+#     next_level_url: "PLACEHOLDER_NEXT_LEVEL_URL_EXPRESSION"
+#   pagination:
+#     enabled: PLACEHOLDER_BOOLEAN
+#     type: "xpath"
+#     next_page: "PLACEHOLDER_PAGINATION_EXPRESSION"
+
+# Configuration for Final Level - Listing Page
+level_1:
+  headers: {} # Optional: override default headers for level 2
+  pagination:
+    enabled: PLACEHOLDER_BOOLEAN
+    type: "xpath"
+    next_page: "PLACEHOLDER_PAGINATION_EXPRESSION"
+
+listings:
+  block:
+    type: "xpath"
+    container: "PLACEHOLDER_CONTAINER_EXPRESSION"
+  attributes:
+    attribute1: "PLACEHOLDER_ATTRIBUTE_EXPRESSION"
+    attribute2: "PLACEHOLDER_ATTRIBUTE_EXPRESSION"
