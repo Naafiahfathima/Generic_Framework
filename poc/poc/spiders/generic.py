@@ -12,7 +12,7 @@ def load_config(path='eit.yaml'):
 class GenericSpider(scrapy.Spider):
     name = "generic"
 
-    def __init__(self, config_path=r'C:\Users\naafiah.fathima\Desktop\fw_poc\latest_config.yaml', *args, **kwargs):
+    def __init__(self, config_path=r'C:\Users\naafiah.fathima\Desktop\fw_poc\config\1_prnewswire.yaml', *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.config = load_config(config_path)
         self.start_urls = self.config.get('start_urls', [])
@@ -31,7 +31,7 @@ class GenericSpider(scrapy.Spider):
         parent_data = response.meta.get("parent_item", {})
         self.logger.info("Parsing level %s: %s", current_level, response.url)
 
-        # Try to get a navigation configuration for the current level.
+        # Get the navigation configuration for the current level.
         level_key = f"level_{current_level}"
         level_config = self.config.get(level_key)
 
@@ -52,12 +52,20 @@ class GenericSpider(scrapy.Spider):
                 next_level_config = self.config.get(
                     f"level_{current_level + 1}")
                 for container in containers:
+                    # Extract attributes inline
                     nav_item = {}
                     extraction_rules = block_config.get("attributes", {})
                     for attr, expr in extraction_rules.items():
                         try:
-                            value = container.xpath(
-                                expr).get(default="").strip()
+                            # Check if the expression is a template like "{{menu}}"
+                            template_match = re.fullmatch(
+                                r"\{\{(.*?)\}\}", expr)
+                            if template_match and parent_data:
+                                key = template_match.group(1).strip()
+                                value = parent_data.get(key, "")
+                            else:
+                                value = container.xpath(
+                                    expr).get(default="").strip()
                             nav_item[attr] = value
                         except Exception as e:
                             self.logger.error(
@@ -71,7 +79,7 @@ class GenericSpider(scrapy.Spider):
                             next_url = container.xpath(next_level_expr).get()
                             if next_url:
                                 self.logger.info(
-                                    "Found next level URL (level %s): %s", current_level+1, next_url)
+                                    "Found next level URL (level %s): %s", current_level + 1, next_url)
                                 yield response.follow(
                                     next_url,
                                     headers=headers,
@@ -89,6 +97,7 @@ class GenericSpider(scrapy.Spider):
                         self.logger.info(
                             "No further navigation configured for %s; navigation item not yielded.", level_key)
 
+                # Generic pagination handling for the current level
                 pag_config = level_config.get("pagination", {})
                 if pag_config.get("enabled", False):
                     pag_expr = pag_config.get("next_page", "")
@@ -145,27 +154,29 @@ class GenericSpider(scrapy.Spider):
                         self.logger.error(
                             "Error extracting final attribute %s: %s", attr, e, exc_info=True)
                 if parent_data:
-                    final_item = {**parent_data, **final_item}
+                    allowed_keys = listings_config.get("attributes", {}).keys()
+                    filtered_parent_data = {
+                        k: v for k, v in parent_data.items() if k in allowed_keys}
+                    final_item = {**filtered_parent_data, **final_item}
                 yield final_item
 
-            if current_level == 2:
-                level2_config = self.config.get("level_2", {})
-                pag_config = level2_config.get("pagination", {})
-                if pag_config.get("enabled", False):
-                    pag_expr = pag_config.get("next_page", "")
-                    if pag_expr:
-                        try:
-                            next_page = response.xpath(pag_expr).get()
-                            if next_page:
-                                self.logger.info(
-                                    "Found pagination link in level_2 (final extraction): %s", next_page)
-                                yield response.follow(next_page, headers=self.default_headers, meta=response.meta, callback=self.parse)
-                            else:
-                                self.logger.info(
-                                    "No pagination link found in level_2 using: %s", pag_expr)
-                        except Exception as e:
-                            self.logger.error(
-                                "Error extracting pagination link in level_2: %s", e, exc_info=True)
+            # Generic pagination handling for listings section
+            pag_config = listings_config.get("pagination", {})
+            if pag_config.get("enabled", False):
+                pag_expr = pag_config.get("next_page", "")
+                if pag_expr:
+                    try:
+                        next_page = response.xpath(pag_expr).get()
+                        if next_page:
+                            self.logger.info(
+                                "Found pagination link in listings: %s", next_page)
+                            yield response.follow(next_page, headers=headers, meta=response.meta, callback=self.parse)
+                        else:
+                            self.logger.info(
+                                "No pagination link found in listings using: %s", pag_expr)
+                    except Exception as e:
+                        self.logger.error(
+                            "Error extracting pagination link in listings: %s", e, exc_info=True)
         else:
             self.logger.error(
                 "No navigation or listings configuration found for level %s", current_level)

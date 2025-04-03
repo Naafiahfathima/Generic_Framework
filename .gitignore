@@ -4,3 +4,6 @@ eit.yaml
 venv
 .vscode
 __pycache__
+.gitignore
+config
+output
