@@ -12,7 +12,7 @@ def load_config(path='eit.yaml'):
 class GenericSpider(scrapy.Spider):
     name = "generic"
 
-    def __init__(self, config_path=r'C:\Users\naafiah.fathima\Desktop\fw_poc\config\1_prnewswire.yaml', *args, **kwargs):
+    def __init__(self, config_path=r'C:\Users\naafiah.fathima\Desktop\fw_poc\config\14_eit.yaml', *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.config = load_config(config_path)
         self.start_urls = self.config.get('start_urls', [])
@@ -31,33 +31,28 @@ class GenericSpider(scrapy.Spider):
         parent_data = response.meta.get("parent_item", {})
         self.logger.info("Parsing level %s: %s", current_level, response.url)
 
-        # Get the navigation configuration for the current level.
         level_key = f"level_{current_level}"
         level_config = self.config.get(level_key)
+        headers = level_config.get(
+            "headers", self.default_headers) if level_config else self.default_headers
 
-        if level_config:
-            headers = level_config.get("headers", self.default_headers)
+        # Check if there's a next level configured
+        next_level_config = self.config.get(f"level_{current_level + 1}")
+        final_level = not next_level_config  # True if no further level is defined
+
+        # Process navigation containers (if any)
+        if level_config and "block" in level_config:
             block_config = level_config.get("block", {})
             container_expr = block_config.get("container", "")
-
             if container_expr:
                 extraction_type = block_config.get("type", "xpath").lower()
-                if extraction_type == "xpath":
-                    containers = response.xpath(container_expr)
-                else:
-                    self.logger.error(
-                        "Unsupported extraction type: %s", extraction_type)
-                    return
-
-                next_level_config = self.config.get(
-                    f"level_{current_level + 1}")
+                containers = response.xpath(
+                    container_expr) if extraction_type == "xpath" else []
                 for container in containers:
-                    # Extract attributes inline
                     nav_item = {}
-                    extraction_rules = block_config.get("attributes", {})
-                    for attr, expr in extraction_rules.items():
+                    for attr, expr in block_config.get("attributes", {}).items():
                         try:
-                            # Check if the expression is a template like "{{menu}}"
+                            # Use parent data if this is a template
                             template_match = re.fullmatch(
                                 r"\{\{(.*?)\}\}", expr)
                             if template_match and parent_data:
@@ -69,114 +64,64 @@ class GenericSpider(scrapy.Spider):
                             nav_item[attr] = value
                         except Exception as e:
                             self.logger.error(
-                                "Error extracting attribute %s in %s: %s", attr, level_key, e, exc_info=True)
-                    if parent_data:
-                        nav_item = {**parent_data, **nav_item}
-
+                                "Error extracting %s in %s: %s", attr, level_key, e, exc_info=True)
+                    # Follow next level if defined
                     next_level_expr = block_config.get("next_level_url")
                     if next_level_config and next_level_expr:
-                        try:
-                            next_url = container.xpath(next_level_expr).get()
-                            if next_url:
-                                self.logger.info(
-                                    "Found next level URL (level %s): %s", current_level + 1, next_url)
-                                yield response.follow(
-                                    next_url,
-                                    headers=headers,
-                                    meta={"level": current_level +
-                                          1, "parent_item": nav_item},
-                                    callback=self.parse
-                                )
-                            else:
-                                self.logger.info(
-                                    "No next level URL found using expression: %s", next_level_expr)
-                        except Exception as e:
-                            self.logger.error(
-                                "Error extracting next level URL in %s: %s", level_key, e, exc_info=True)
-                    else:
-                        self.logger.info(
-                            "No further navigation configured for %s; navigation item not yielded.", level_key)
+                        next_url = container.xpath(next_level_expr).get()
+                        if next_url:
+                            yield response.follow(
+                                next_url,
+                                headers=headers,
+                                meta={"level": current_level + 1,
+                                      "parent_item": {**parent_data, **nav_item}},
+                                callback=self.parse,
+                            )
 
-                # Generic pagination handling for the current level
-                pag_config = level_config.get("pagination", {})
-                if pag_config.get("enabled", False):
-                    pag_expr = pag_config.get("next_page", "")
-                    if pag_expr:
-                        try:
-                            next_page = response.xpath(pag_expr).get()
-                            if next_page:
-                                self.logger.info(
-                                    "Found pagination link at %s: %s", level_key, next_page)
-                                yield response.follow(next_page, headers=headers, meta=response.meta, callback=self.parse)
-                            else:
-                                self.logger.info(
-                                    "No pagination link found for %s using: %s", level_key, pag_expr)
-                        except Exception as e:
-                            self.logger.error(
-                                "Error extracting pagination link in %s: %s", level_key, e, exc_info=True)
-                return
-            else:
-                self.logger.info(
-                    "No container expression provided for %s; switching to final extraction.", level_key)
-
-        # Final extraction using the listings block.
-        if "listings" in self.config:
-            listings_config = self.config.get("listings")
-            headers = self.default_headers
-            block_config = listings_config.get("block", {})
-            extraction_type = block_config.get("type", "xpath").lower()
-            container_expr = block_config.get("container", "")
-            if not container_expr:
-                self.logger.error("No container expression in listings block.")
-                return
-            if extraction_type == "xpath":
-                containers = response.xpath(container_expr)
-            else:
-                self.logger.error(
-                    "Unsupported extraction type in listings: %s", extraction_type)
-                return
-
-            extraction_rules = listings_config.get("attributes", {})
-            for container in containers:
-                final_item = {}
-                for attr, expr in extraction_rules.items():
-                    try:
-                        # Check if the expression is a template like "{{menu}}"
-                        template_match = re.fullmatch(r"\{\{(.*?)\}\}", expr)
-                        if template_match:
-                            key = template_match.group(1).strip()
-                            value = parent_data.get(key, "")
-                        else:
-                            value = container.xpath(
-                                expr).get(default="").strip()
-                        final_item[attr] = value
-                    except Exception as e:
-                        self.logger.error(
-                            "Error extracting final attribute %s: %s", attr, e, exc_info=True)
-                if parent_data:
-                    allowed_keys = listings_config.get("attributes", {}).keys()
-                    filtered_parent_data = {
-                        k: v for k, v in parent_data.items() if k in allowed_keys}
-                    final_item = {**filtered_parent_data, **final_item}
-                yield final_item
-
-            # Generic pagination handling for listings section
-            pag_config = listings_config.get("pagination", {})
+        # Always check for pagination in the current level configuration,
+        # even on the final level.
+        if level_config and "pagination" in level_config:
+            pag_config = level_config.get("pagination", {})
             if pag_config.get("enabled", False):
                 pag_expr = pag_config.get("next_page", "")
                 if pag_expr:
-                    try:
-                        next_page = response.xpath(pag_expr).get()
-                        if next_page:
-                            self.logger.info(
-                                "Found pagination link in listings: %s", next_page)
-                            yield response.follow(next_page, headers=headers, meta=response.meta, callback=self.parse)
-                        else:
-                            self.logger.info(
-                                "No pagination link found in listings using: %s", pag_expr)
-                    except Exception as e:
-                        self.logger.error(
-                            "Error extracting pagination link in listings: %s", e, exc_info=True)
-        else:
-            self.logger.error(
-                "No navigation or listings configuration found for level %s", current_level)
+                    next_page = response.xpath(pag_expr).get()
+                    if next_page:
+                        self.logger.info(
+                            "Found pagination link at %s: %s", level_key, next_page)
+                        # Follow the pagination link on the same level
+                        yield response.follow(
+                            next_page,
+                            headers=headers,
+                            meta=response.meta,
+                            callback=self.parse
+                        )
+
+        # If this is the final level, do extraction regardless of pagination
+        if final_level:
+            self.logger.info(
+                "Final level reached. Extracting items from: %s", response.url)
+            # Use extraction rules from your listings block
+            listings_config = self.config.get("listings", {})
+            block_config = listings_config.get("block", {})
+            container_expr = block_config.get("container", "")
+            extraction_type = block_config.get("type", "xpath").lower()
+            if container_expr and extraction_type == "xpath":
+                containers = response.xpath(container_expr)
+                for container in containers:
+                    final_item = {}
+                    for attr, expr in listings_config.get("attributes", {}).items():
+                        try:
+                            template_match = re.fullmatch(
+                                r"\{\{(.*?)\}\}", expr)
+                            if template_match:
+                                key = template_match.group(1).strip()
+                                value = parent_data.get(key, "")
+                            else:
+                                value = container.xpath(
+                                    expr).get(default="").strip()
+                            final_item[attr] = value
+                        except Exception as e:
+                            self.logger.error(
+                                "Error extracting final attribute %s: %s", attr, e, exc_info=True)
+                    yield final_item
