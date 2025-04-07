@@ -1,20 +1,26 @@
-import scrapy
-import yaml
+import os
 import re
 
-
-def load_config(path='eit.yaml'):
-    """Load the YAML configuration file."""
-    with open(path, 'r') as f:
-        return yaml.safe_load(f)
+import scrapy
+from dotenv import load_dotenv
+from poc.utils import convert_absolute_url, is_url_field, load_config
 
 
 class GenericSpider(scrapy.Spider):
     name = "generic"
 
-    def __init__(self, config_path=r'C:\Users\naafiah.fathima\Desktop\fw_poc\config\14_eit.yaml', *args, **kwargs):
+    def __init__(self, config_path=None, config_file=None, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.config = load_config(config_path)
+        load_dotenv()
+        base_config_path = os.getenv("CONFIG_BASE_PATH")
+        if config_path:
+            full_config_path = config_path
+        elif config_file:
+            full_config_path = os.path.join(base_config_path, config_file)
+        else:
+            self.logger.info("YAML Config path not provided")
+
+        self.config = load_config(full_config_path)
         self.start_urls = self.config.get('start_urls', [])
         self.default_headers = self.config.get('default_headers', {})
         self.logger.info("Spider initialized using config: %s", config_path)
@@ -70,6 +76,7 @@ class GenericSpider(scrapy.Spider):
                     if next_level_config and next_level_expr:
                         next_url = container.xpath(next_level_expr).get()
                         if next_url:
+                            next_url = convert_absolute_url(next_url, response)
                             yield response.follow(
                                 next_url,
                                 headers=headers,
@@ -87,15 +94,27 @@ class GenericSpider(scrapy.Spider):
                 if pag_expr:
                     next_page = response.xpath(pag_expr).get()
                     if next_page:
-                        self.logger.info(
-                            "Found pagination link at %s: %s", level_key, next_page)
-                        # Follow the pagination link on the same level
-                        yield response.follow(
-                            next_page,
-                            headers=headers,
-                            meta=response.meta,
-                            callback=self.parse
-                        )
+                        next_page = convert_absolute_url(
+                            next_page, response)
+
+                        # Retrieve the current pagination count (default to 0)
+                        current_pag_count = response.meta.get(
+                            "pagination_count", 1)
+                        pag_limit = pag_config.get(
+                            "limit_next_page", None)  # Set in YAML config
+
+                        # Follow pagination only if within the limit
+                        if pag_limit is None or current_pag_count < pag_limit:
+                            self.logger.info(
+                                "Following pagination link at %s: %s", level_key, next_page)
+                            new_meta = response.meta.copy()
+                            new_meta["pagination_count"] = current_pag_count + 1
+                            yield response.follow(
+                                next_page,
+                                headers=headers,
+                                meta=new_meta,
+                                callback=self.parse
+                            )
 
         # If this is the final level, do extraction regardless of pagination
         if final_level:
@@ -120,6 +139,10 @@ class GenericSpider(scrapy.Spider):
                             else:
                                 value = container.xpath(
                                     expr).get(default="").strip()
+                                # Check if this field is likely to be a URL; if so, convert it
+                                if value and is_url_field(attr, value):
+                                    value = convert_absolute_url(
+                                        value, response)
                             final_item[attr] = value
                         except Exception as e:
                             self.logger.error(
