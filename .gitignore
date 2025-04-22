@@ -7,3 +7,5 @@ __pycache__
 .gitignore
 config
 output
+logs
+poc/poc/spiders/shopclues_pipeline4.json

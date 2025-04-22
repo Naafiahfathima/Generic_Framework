@@ -4,6 +4,12 @@ import re
 import scrapy
 from dotenv import load_dotenv
 from poc.utils import convert_absolute_url, is_url_field, load_config
+from poc.logging_config import setup_logging
+
+from selenium import webdriver
+from selenium.webdriver.chrome.service import Service
+from webdriver_manager.chrome import ChromeDriverManager
+import time
 
 
 class GenericSpider(scrapy.Spider):
@@ -12,6 +18,7 @@ class GenericSpider(scrapy.Spider):
     def __init__(self, config_path=None, config_file=None, *args, **kwargs):
         super().__init__(*args, **kwargs)
         load_dotenv()
+        setup_logging()
         base_config_path = os.getenv("CONFIG_BASE_PATH")
         if config_path:
             full_config_path = config_path
@@ -19,11 +26,38 @@ class GenericSpider(scrapy.Spider):
             full_config_path = os.path.join(base_config_path, config_file)
         else:
             self.logger.info("YAML Config path not provided")
+            full_config_path = None
 
         self.config = load_config(full_config_path)
         self.start_urls = self.config.get('start_urls', [])
         self.default_headers = self.config.get('default_headers', {})
         self.logger.info("Spider initialized using config: %s", config_path)
+
+        self.driver = None
+
+        # chrome_options = webdriver.ChromeOptions()
+        # chrome_options.add_argument("--headless")
+        # service = Service(ChromeDriverManager().install())
+        # self.driver = webdriver.Chrome(service=service, options=chrome_options)
+        # self.driver.set_page_load_timeout(30)
+
+    def get_driver(self):
+        if self.driver is None:
+            chrome_options = webdriver.ChromeOptions()
+            chrome_options.add_argument("--headless")
+            service = Service(ChromeDriverManager().install())
+            self.driver = webdriver.Chrome(
+                service=service, options=chrome_options)
+            self.driver.set_page_load_timeout(30)
+        return self.driver
+
+    def render_page_with_selenium(self, url):
+        self.logger.info("Rendering page via Selenium: %s", url)
+        driver = self.get_driver()
+        driver.get(url)
+        time.sleep(3)
+        rendered_body = driver.page_source
+        return scrapy.Selector(text=rendered_body)
 
     def start_requests(self):
         if not self.start_urls:
@@ -42,6 +76,14 @@ class GenericSpider(scrapy.Spider):
         headers = level_config.get(
             "headers", self.default_headers) if level_config else self.default_headers
 
+        # Decide whether to use Selenium rendering or the raw response
+        if level_config and level_config.get("type", "default").lower() == "js":
+            self.logger.info(
+                "Using Selenium to render level %s", current_level)
+            parsed_html = self.render_page_with_selenium(response.url)
+        else:
+            parsed_html = response  # Use the original response
+
         # Check if there's a next level configured
         next_level_config = self.config.get(f"level_{current_level + 1}")
         final_level = not next_level_config  # True if no further level is defined
@@ -52,7 +94,7 @@ class GenericSpider(scrapy.Spider):
             container_expr = block_config.get("container", "")
             if container_expr:
                 extraction_type = block_config.get("type", "xpath").lower()
-                containers = response.xpath(
+                containers = parsed_html.xpath(
                     container_expr) if extraction_type == "xpath" else []
                 for container in containers:
                     nav_item = {}
@@ -94,8 +136,7 @@ class GenericSpider(scrapy.Spider):
                 if pag_expr:
                     next_page = response.xpath(pag_expr).get()
                     if next_page:
-                        next_page = convert_absolute_url(
-                            next_page, response)
+                        next_page = convert_absolute_url(next_page, response)
 
                         # Retrieve the current pagination count (default to 0)
                         current_pag_count = response.meta.get(
@@ -120,13 +161,13 @@ class GenericSpider(scrapy.Spider):
         if final_level:
             self.logger.info(
                 "Final level reached. Extracting items from: %s", response.url)
-            # Use extraction rules from your listings block
             listings_config = self.config.get("listings", {})
             block_config = listings_config.get("block", {})
             container_expr = block_config.get("container", "")
             extraction_type = block_config.get("type", "xpath").lower()
+
             if container_expr and extraction_type == "xpath":
-                containers = response.xpath(container_expr)
+                containers = parsed_html.xpath(container_expr)
                 for container in containers:
                     final_item = {}
                     for attr, expr in listings_config.get("attributes", {}).items():
@@ -148,3 +189,8 @@ class GenericSpider(scrapy.Spider):
                             self.logger.error(
                                 "Error extracting final attribute %s: %s", attr, e, exc_info=True)
                     yield final_item
+
+    def closed(self, reason):
+        self.logger.info("Closing Selenium WebDriver: %s", reason)
+        if self.driver:
+            self.driver.quit()
