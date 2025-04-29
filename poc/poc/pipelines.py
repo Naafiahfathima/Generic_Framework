@@ -52,27 +52,40 @@ class RedisGenericMergePipeline:
         self.key_prefix = spider.config.get("key_prefix", "scraped_item")
 
     def process_item(self, item, spider):
-        # link = item.get("link")
         key_fields = spider.config.get("key_fields", "")
         try:
             key_parts = [str(item[field]) for field in key_fields]
-            if self.key_prefix:
-                redis_key = f"{self.key_prefix}:" + "::".join(key_parts)
-            else:
-                redis_key = "::".join(key_parts)
+            redis_field = "::".join(key_parts)
         except KeyError as e:
             spider.logger.warning(
                 f"[RedisPipeline] Missing key field: {e} in item: {item}")
             return item
-        # redis_key = f"{self.key_prefix}:{link}"
-        stored = self.client.get(redis_key)
+
+        redis_key = self.key_prefix if self.key_prefix else spider.name
+
+        stored = self.client.hget(redis_key, redis_field)
         if stored:
-            records = json.loads(stored)
+            try:
+                records = json.loads(stored)
+                if isinstance(records, dict):  # if old saved as dict (single), wrap in list
+                    records = [records]
+                elif not isinstance(records, list):
+                    records = []
+            except Exception:
+                records = []
         else:
             records = []
-        if item not in records:
+
+        # Check if exact item already exists
+        already_exists = any(
+            all(rec.get(k) == item.get(k) for k in item.keys())
+            for rec in records
+        )
+
+        if not already_exists:
             records.append(item)
-        self.client.set(redis_key, json.dumps(records))
+
         flattened = flatten_records(records)
-        self.client.set(f"{redis_key}:flattened", json.dumps(flattened))
+        self.client.hset(redis_key, redis_field, json.dumps(flattened))
+
         return flattened
