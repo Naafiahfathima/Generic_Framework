@@ -63,7 +63,8 @@ ROBOTSTXT_OBEY = False
 # Configure item pipelines
 # See https://docs.scrapy.org/en/latest/topics/item-pipeline.html
 ITEM_PIPELINES = {
-    'poc.pipelines.RedisGenericMergePipeline': 300,
+    'poc.pipelines.RedisGenericMergePipeline': 100,
+    'poc.pipelines.StorageRouterPipeline': 200,
 }
 
 REDIS_URL = 'redis://localhost:6379'

@@ -65,3 +65,6 @@ def setup_logging(log_level=logging.DEBUG):
 
     logging.config.dictConfig(logging_config)
     logging.debug("Logging is configured.")
+
+
+generic_logger = logging.getLogger('generic_logger')

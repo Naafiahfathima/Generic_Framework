@@ -1,6 +1,6 @@
 # Starting URLs for the scraper
 start_urls:
-  - "PLACEHOLDER_START_URL"
+  - "PLACEHOLDER_START_URL" # actual URL to scrape
 
 # Default headers to use for all requests
 default_headers:
@@ -10,30 +10,33 @@ default_headers:
   Referer: "PLACEHOLDER_REFERER"
   Connection: "PLACEHOLDER_CONNECTION"
 
-key_fields:
-  - PLACEHOLDER_KEY
-
-key_prefix: "PLACEHOLDER_PREFIX"
-
 # Configuration for Level 1
 level_0:
-  type: "default/js"
+  type: "default/js" # Specify the type of scraper to use (default/js)
   headers: {} # Optional: override default headers for level 1
   block:
     type: "xpath"
-    container: "PLACEHOLDER_CONTAINER_EXPRESSION"
+    container: "PLACEHOLDER_CONTAINER_EXPRESSION" # XPath expression to locate the container for the block
     attributes:
-      attribute1: "PLACEHOLDER_ATTRIBUTE_EXPRESSION"
-      attribute2: "PLACEHOLDER_ATTRIBUTE_EXPRESSION"
+      attribute1: "PLACEHOLDER_ATTRIBUTE_EXPRESSION" # XPath expression to extract the attribute value
+      attribute2: "PLACEHOLDER_ATTRIBUTE_EXPRESSION" # XPath expression to extract the attribute value
+      # Add more attributes as needed
+    attribute_to_match: "PLACEHOLDER_ATTRIBUTE_TO_MATCH" # Attribute to match for filtering
+    include:
+      - "PLACEHOLDER_INCLUDE_VALUE" # Value to include for filtering
     next_level_url: "PLACEHOLDER_NEXT_LEVEL_URL_EXPRESSION" # URL to follow for next level, if any
+    include_fields_in_final_output:
+      - "PLACEHOLDER_FIELD_1" # Field to include in the final output
+      - "PLACEHOLDER_FIELD_2" # Field to include in the final output
   pagination:
     enabled: PLACEHOLDER_BOOLEAN # true or false
     type: "xpath"
-    next_page: "PLACEHOLDER_PAGINATION_EXPRESSION"
-    limit_next_page: "PLACEHOLDER_LIMIT_PAGES"
+    next_page: "PLACEHOLDER_PAGINATION_EXPRESSION" # XPath expression to locate the next page link
+    limit_next_page: "PLACEHOLDER_LIMIT_PAGES" # Optional: limit the number of pages to scrape
 
 # Additional levels can be added following the same pattern
 # level_x:
+#   type: "default/js"
 #   headers: {}
 #   block:
 #     type: "xpath"
@@ -41,10 +44,16 @@ level_0:
 #     attributes:
 #       attribute1: "PLACEHOLDER_ATTRIBUTE_EXPRESSION"
 #     next_level_url: "PLACEHOLDER_NEXT_LEVEL_URL_EXPRESSION"
+#     attribute_to_match: "PLACEHOLDER_ATTRIBUTE_TO_MATCH"
+#     include:
+#       - "PLACEHOLDER_INCLUDE_VALUE"
+#     include_fields_in_final_output:
+#       - "PLACEHOLDER_FIELD_1"
 #   pagination:
 #     enabled: PLACEHOLDER_BOOLEAN
 #     type: "xpath"
 #     next_page: "PLACEHOLDER_PAGINATION_EXPRESSION"
+#     limit_next_page: "PLACEHOLDER_LIMIT_PAGES"
 
 # Configuration for Final Level - Listing Page
 level_1:
@@ -53,12 +62,31 @@ level_1:
     enabled: PLACEHOLDER_BOOLEAN
     type: "xpath"
     next_page: "PLACEHOLDER_PAGINATION_EXPRESSION"
+    limit_next_page: "PLACEHOLDER_LIMIT_PAGES"
 
-listings:
+listings: # Configuration for the listings block
   block:
     type: "xpath"
-    container: "PLACEHOLDER_CONTAINER_EXPRESSION"
+    container: "PLACEHOLDER_CONTAINER_EXPRESSION" # XPath expression to locate the container for the listings block
   attributes:
-    attribute1: "PLACEHOLDER_ATTRIBUTE_EXPRESSION"
-    attribute2: "PLACEHOLDER_ATTRIBUTE_EXPRESSION"
-    parent_attribute: { { parent_attribute_name } }
+    attribute1: "PLACEHOLDER_ATTRIBUTE_EXPRESSION" # XPath expression to extract the attribute value
+    attribute2: "PLACEHOLDER_ATTRIBUTE_EXPRESSION" # XPath expression to extract the attribute value
+    # Add more attributes as needed
+  apply_filters: PLACEHOLDER_BOOLEAN # Whether to apply filters to the listings
+
+filters:
+  anchor-href: PLACEHOLDER_BOOLEAN # Whether to use anchor href for filters
+  pagination: PLACEHOLDER_BOOLEAN # Whether pagination is enabled for filters
+  container_xpath: "PLACEHOLDER_CONTAINER_XPATH" # XPath expression to locate the filter container
+  attributes:
+    filter_values_xpath: "PLACEHOLDER_FILTER_VALUES_XPATH" # XPath expression to extract filter values
+    filter_values_link: "PLACEHOLDER_FILTER_VALUES_LINK" # XPath expression to extract filter links
+    filter_group_xpath: "PLACEHOLDER_FILTER_GROUP_XPATH" # XPath expression to extract filter group
+
+  filter_section:
+    - filter_name: "PLACEHOLDER_FILTER_NAME_1" # Name of the filter
+      filter_values: # Optional: specify filter values if needed
+        - "PLACEHOLDER_FILTER_VALUE_1"
+        - "PLACEHOLDER_FILTER_VALUE_2"
+    - filter_name: "PLACEHOLDER_FILTER_NAME_2"
+    #   Optional: specify more filters as needed

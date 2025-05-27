@@ -1,196 +1,214 @@
 import os
-import re
+from urllib.parse import parse_qs, urlparse
 
 import scrapy
 from dotenv import load_dotenv
-from poc.utils import convert_absolute_url, is_url_field, load_config
-from poc.logging_config import setup_logging
-
-from selenium import webdriver
-from selenium.webdriver.chrome.service import Service
-from webdriver_manager.chrome import ChromeDriverManager
-import time
+from poc.helpers.extraction_utils import extract_items_from_final_level
+from poc.helpers.filter_utils import (apply_anchor_href_filters)
+from poc.helpers.navigation_utils import handle_navigation_blocks
+from poc.helpers.pagination_utils import _handle_pagination
+from poc.helpers.selenium_utils import close_driver, render_page_with_selenium
+from poc.logging_config import generic_logger, setup_logging
+from poc.utils import load_config, merge_dicts
 
 
 class GenericSpider(scrapy.Spider):
     name = "generic"
 
     def __init__(self, config_path=None, config_file=None, *args, **kwargs):
+        """
+        Initializes the GenericSpider.
+        Loads the YAML config file, optionally merges with meta config,
+        and sets up logging and start URLs.
+        """
         super().__init__(*args, **kwargs)
         load_dotenv()
         setup_logging()
+
         base_config_path = os.getenv("CONFIG_BASE_PATH")
+        if not base_config_path:
+            generic_logger.error(
+                "CONFIG_BASE_PATH environment variable not set.")
+            raise ValueError("CONFIG_BASE_PATH env var not set.")
+
         if config_path:
             full_config_path = config_path
+            self.config_file_basename = os.path.splitext(
+                os.path.basename(config_path))[0]
         elif config_file:
             full_config_path = os.path.join(base_config_path, config_file)
+            self.config_file_basename = os.path.splitext(
+                os.path.basename(config_file))[0]
         else:
-            self.logger.info("YAML Config path not provided")
-            full_config_path = None
+            generic_logger.error(
+                "Neither 'config_path' nor 'config_file' provided.")
+            raise ValueError(
+                "Either 'config_path' or 'config_file' must be provided.")
 
-        self.config = load_config(full_config_path)
+        try:
+            scraping_config = load_config(full_config_path)
+            meta_config_path = full_config_path.replace(".yaml", "_meta.yaml")
+            if os.path.exists(meta_config_path):
+                meta_config = load_config(meta_config_path)
+                self.config = merge_dicts(scraping_config, meta_config)
+                generic_logger.info(
+                    "Merged base and meta configs from %s", meta_config_path)
+            else:
+                self.config = scraping_config
+                generic_logger.info(
+                    "Loaded base config only from %s", full_config_path)
+        except Exception as e:
+            generic_logger.error(
+                "Failed to load configuration: %s", e, exc_info=True)
+            self.config = {}
+
         self.start_urls = self.config.get('start_urls', [])
         self.default_headers = self.config.get('default_headers', {})
-        self.logger.info("Spider initialized using config: %s", config_path)
-
-        self.driver = None
-
-        # chrome_options = webdriver.ChromeOptions()
-        # chrome_options.add_argument("--headless")
-        # service = Service(ChromeDriverManager().install())
-        # self.driver = webdriver.Chrome(service=service, options=chrome_options)
-        # self.driver.set_page_load_timeout(30)
-
-    def get_driver(self):
-        if self.driver is None:
-            chrome_options = webdriver.ChromeOptions()
-            chrome_options.add_argument("--headless")
-            service = Service(ChromeDriverManager().install())
-            self.driver = webdriver.Chrome(
-                service=service, options=chrome_options)
-            self.driver.set_page_load_timeout(30)
-        return self.driver
-
-    def render_page_with_selenium(self, url):
-        self.logger.info("Rendering page via Selenium: %s", url)
-        driver = self.get_driver()
-        driver.get(url)
-        time.sleep(3)
-        rendered_body = driver.page_source
-        return scrapy.Selector(text=rendered_body)
+        generic_logger.info(
+            "Spider initialized with config file: %s", full_config_path)
 
     def start_requests(self):
+        """
+        Starts the spider by sending requests to all start URLs defined in the config.
+        Attaches initial metadata such as level=0.
+        """
         if not self.start_urls:
-            self.logger.error("No start_urls found in config!")
+            generic_logger.warning("No start URLs defined in configuration.")
         for url in self.start_urls:
-            self.logger.info("Starting request for URL: %s", url)
+            generic_logger.debug("Issuing request to start URL: %s", url)
             yield scrapy.Request(url, headers=self.default_headers, meta={"level": 0}, callback=self.parse)
 
+    def _is_final_level(self, current_level):
+        """
+        Determines whether the current level is the final level
+        by checking if the next level config exists.
+        """
+        next_level = self.config.get(f"level_{current_level + 1}")
+        is_final = not bool(next_level)
+        generic_logger.debug("Level %s is final: %s", current_level, is_final)
+        return is_final
+
+    def _get_parsed_selector(self, response, level_config):
+        """
+        Returns the parsed HTML selector.
+        If the page is JavaScript-based, uses Selenium to render and return the DOM.
+        """
+        try:
+            if level_config and level_config.get("type", "default").lower() == "js":
+                generic_logger.debug(
+                    "Rendering JS content at: %s", response.url)
+                return render_page_with_selenium(response.url)
+            return response
+        except Exception as e:
+            generic_logger.error(
+                "Error rendering selector for %s: %s", response.url, e, exc_info=True)
+            return response
+
     def parse(self, response):
-        current_level = response.meta.get("level", 0)
-        parent_data = response.meta.get("parent_item", {})
-        self.logger.info("Parsing level %s: %s", current_level, response.url)
+        """
+        Main parsing function.
+        Handles navigation, filter application, pagination, and final item extraction
+        based on the current config level and page content.
+        """
+        try:
+            current_level = response.meta.get("level", 0)
+            parent_data = response.meta.get("parent_item", {})
+            generic_logger.info("Parsing level %s for URL: %s",
+                                current_level, response.url)
 
-        level_key = f"level_{current_level}"
-        level_config = self.config.get(level_key)
-        headers = level_config.get(
-            "headers", self.default_headers) if level_config else self.default_headers
+            level_config = self.config.get(f"level_{current_level}")
+            parsed_html = self._get_parsed_selector(response, level_config)
 
-        # Decide whether to use Selenium rendering or the raw response
-        if level_config and level_config.get("type", "default").lower() == "js":
-            self.logger.info(
-                "Using Selenium to render level %s", current_level)
-            parsed_html = self.render_page_with_selenium(response.url)
-        else:
-            parsed_html = response  # Use the original response
+            # Handle navigation to next level
+            if level_config and "block" in level_config:
+                generic_logger.debug(
+                    "Handling navigation block at level %s", current_level)
+                yield from handle_navigation_blocks(
+                    response, parsed_html, level_config, parent_data, current_level, self.config
+                )
 
-        # Check if there's a next level configured
-        next_level_config = self.config.get(f"level_{current_level + 1}")
-        final_level = not next_level_config  # True if no further level is defined
+            is_final_level = self._is_final_level(current_level)
+            filtered_applied = response.meta.get("filtered_applied", False)
 
-        # Process navigation containers (if any)
-        if level_config and "block" in level_config:
-            block_config = level_config.get("block", {})
-            container_expr = block_config.get("container", "")
-            if container_expr:
-                extraction_type = block_config.get("type", "xpath").lower()
-                containers = parsed_html.xpath(
-                    container_expr) if extraction_type == "xpath" else []
-                for container in containers:
-                    nav_item = {}
-                    for attr, expr in block_config.get("attributes", {}).items():
-                        try:
-                            # Use parent data if this is a template
-                            template_match = re.fullmatch(
-                                r"\{\{(.*?)\}\}", expr)
-                            if template_match and parent_data:
-                                key = template_match.group(1).strip()
-                                value = parent_data.get(key, "")
-                            else:
-                                value = container.xpath(
-                                    expr).get(default="").strip()
-                            nav_item[attr] = value
-                        except Exception as e:
-                            self.logger.error(
-                                "Error extracting %s in %s: %s", attr, level_key, e, exc_info=True)
-                    # Follow next level if defined
-                    next_level_expr = block_config.get("next_level_url")
-                    if next_level_config and next_level_expr:
-                        next_url = container.xpath(next_level_expr).get()
-                        if next_url:
-                            next_url = convert_absolute_url(next_url, response)
-                            yield response.follow(
-                                next_url,
-                                headers=headers,
-                                meta={"level": current_level + 1,
-                                      "parent_item": {**parent_data, **nav_item}},
-                                callback=self.parse,
-                            )
+            # PAGINATION FIRST (for unfiltered or filtered pages)
+            if is_final_level:
+                is_filtered = response.meta.get("filtered_applied", False)
+                filters_config = self.config.get("filters", {})
+                filters_allow_pagination = filters_config.get(
+                    "pagination", False) == True
 
-        # Always check for pagination in the current level configuration,
-        # even on the final level.
-        if level_config and "pagination" in level_config:
-            pag_config = level_config.get("pagination", {})
-            if pag_config.get("enabled", False):
-                pag_expr = pag_config.get("next_page", "")
-                if pag_expr:
-                    next_page = response.xpath(pag_expr).get()
-                    if next_page:
-                        next_page = convert_absolute_url(next_page, response)
+                if is_filtered:
+                    if filters_allow_pagination:
+                        generic_logger.debug(
+                            "Filtered page: pagination enabled in config.")
+                        yield from _handle_pagination(
+                            response, level_config, current_level, self.default_headers, self.parse
+                        )
+                    else:
+                        generic_logger.debug(
+                            "Filtered page: pagination disabled in config.")
+                else:
+                    if "pagination" in level_config:
+                        generic_logger.debug(
+                            "Unfiltered page: applying pagination.")
+                        yield from _handle_pagination(
+                            response, level_config, current_level, self.default_headers, self.parse
+                        )
 
-                        # Retrieve the current pagination count (default to 0)
-                        current_pag_count = response.meta.get(
-                            "pagination_count", 1)
-                        pag_limit = pag_config.get(
-                            "limit_next_page", None)  # Set in YAML config
+            # FINAL EXTRACTION: Always extract data (filtered or unfiltered)
+            if is_final_level:
+                # Collect explicitly included fields from config
+                config_keys = []
+                for level in range(current_level):
+                    level_block = self.config.get(
+                        f"level_{level}", {}).get("block", {})
+                    config_keys.extend(level_block.get(
+                        "include_fields_in_final_output", []))
 
-                        # Follow pagination only if within the limit
-                        if pag_limit is None or current_pag_count < pag_limit:
-                            self.logger.info(
-                                "Following pagination link at %s: %s", level_key, next_page)
-                            new_meta = response.meta.copy()
-                            new_meta["pagination_count"] = current_pag_count + 1
-                            yield response.follow(
-                                next_page,
-                                headers=headers,
-                                meta=new_meta,
-                                callback=self.parse
-                            )
+                # Auto-include all menu_* fields from parent_data (e.g., menu_1, menu_2_link, etc.)
+                dynamic_keys = [
+                    key for key in parent_data if key.startswith("menu_")]
 
-        # If this is the final level, do extraction regardless of pagination
-        if final_level:
-            self.logger.info(
-                "Final level reached. Extracting items from: %s", response.url)
-            listings_config = self.config.get("listings", {})
-            block_config = listings_config.get("block", {})
-            container_expr = block_config.get("container", "")
-            extraction_type = block_config.get("type", "xpath").lower()
+                # Merge and deduplicate
+                include_keys = list(dict.fromkeys(config_keys + dynamic_keys))
 
-            if container_expr and extraction_type == "xpath":
-                containers = parsed_html.xpath(container_expr)
-                for container in containers:
-                    final_item = {}
-                    for attr, expr in listings_config.get("attributes", {}).items():
-                        try:
-                            template_match = re.fullmatch(
-                                r"\{\{(.*?)\}\}", expr)
-                            if template_match:
-                                key = template_match.group(1).strip()
-                                value = parent_data.get(key, "")
-                            else:
-                                value = container.xpath(
-                                    expr).get(default="").strip()
-                                # Check if this field is likely to be a URL; if so, convert it
-                                if value and is_url_field(attr, value):
-                                    value = convert_absolute_url(
-                                        value, response)
-                            final_item[attr] = value
-                        except Exception as e:
-                            self.logger.error(
-                                "Error extracting final attribute %s: %s", attr, e, exc_info=True)
-                    yield final_item
+                generic_logger.debug(
+                    "Include keys for final level injection: %s", include_keys)
+                generic_logger.debug(
+                    "Passing parent_data to listings: %s", parent_data)
 
-    def closed(self, reason):
-        self.logger.info("Closing Selenium WebDriver: %s", reason)
-        if self.driver:
-            self.driver.quit()
+                yield from extract_items_from_final_level(
+                    response, parsed_html, self.config, parent_data, include_keys
+                )
+
+            # FILTER APPLICATION: Only apply if NOT already applied
+            query_params = parse_qs(urlparse(response.url).query)
+            is_paginated = "p" in query_params
+
+            # apply filters ONLY once, not from paginated pages
+            if is_final_level and not filtered_applied and not is_paginated:
+                apply_filters = self.config.get("listings", {}).get(
+                    "apply_filters", False) == True
+                if apply_filters:
+
+                    generic_logger.debug(
+                        "Final level reached. Filters are enabled. Applying filters now.")
+                    filter_config = self.config.get("filters", {})
+                    if filter_config.get("anchor-href", False) == True:
+                        yield from apply_anchor_href_filters(response, filter_config, self.default_headers)
+
+                    # elif filter_config.get("query-param", False) == True:
+                    #     yield from apply_query_param_filters(response, filter_config, self.default_headers)
+                    else:
+                        generic_logger.warning(
+                            "No recognized filter type enabled in config.")
+                else:
+                    generic_logger.info(
+                        "Final level reached. Filters disabled.")
+        except Exception as e:
+            generic_logger.error("Exception occurred during parsing level %s: %s", response.meta.get(
+                "level", '?'), str(e), exc_info=True)
+
+    # def closed(self, reason):
+    #     generic_logger.info("Spider is closing. Reason: %s", reason)
+    #     close_driver()
