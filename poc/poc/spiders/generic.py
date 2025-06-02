@@ -3,13 +3,15 @@ from urllib.parse import parse_qs, urlparse
 
 import scrapy
 from dotenv import load_dotenv
+from poc.helpers.cache_utils import is_cached, load_cached_html, save_html_to_cache
 from poc.helpers.extraction_utils import extract_items_from_final_level
-from poc.helpers.filter_utils import (apply_anchor_href_filters)
+from poc.helpers.filter_utils import apply_anchor_href_filters
 from poc.helpers.navigation_utils import handle_navigation_blocks
 from poc.helpers.pagination_utils import _handle_pagination
 from poc.helpers.selenium_utils import close_driver, render_page_with_selenium
 from poc.logging_config import generic_logger, setup_logging
 from poc.utils import load_config, merge_dicts
+from scrapy.http import HtmlResponse
 
 
 class GenericSpider(scrapy.Spider):
@@ -24,6 +26,7 @@ class GenericSpider(scrapy.Spider):
         super().__init__(*args, **kwargs)
         load_dotenv()
         setup_logging()
+        self.cache_data = kwargs.get("cache_data", "true").lower() != "false"
 
         base_config_path = os.getenv("CONFIG_BASE_PATH")
         if not base_config_path:
@@ -75,8 +78,28 @@ class GenericSpider(scrapy.Spider):
         if not self.start_urls:
             generic_logger.warning("No start URLs defined in configuration.")
         for url in self.start_urls:
-            generic_logger.debug("Issuing request to start URL: %s", url)
-            yield scrapy.Request(url, headers=self.default_headers, meta={"level": 0}, callback=self.parse)
+            if self.cache_data and is_cached(self.config_file_basename, url):
+                generic_logger.info("Loading cached HTML for: %s", url)
+                cached_html = load_cached_html(self.config_file_basename, url)
+                response = HtmlResponse(
+                    url=url,
+                    body=cached_html,
+                    encoding='utf-8',
+                    request=scrapy.Request(
+                        url=url, headers=self.default_headers),
+                )
+                # Add a dummy request so .parse has context
+                response.request = scrapy.Request(
+                    url=url, headers=self.default_headers)
+                yield from self.parse(response)
+            else:
+                generic_logger.debug("Requesting fresh URL: %s", url)
+                yield scrapy.Request(
+                    url,
+                    headers=self.default_headers,
+                    meta={"level": 0},
+                    callback=self.parse
+                )
 
     def _is_final_level(self, current_level):
         """
@@ -111,6 +134,11 @@ class GenericSpider(scrapy.Spider):
         based on the current config level and page content.
         """
         try:
+            if self.cache_data and not is_cached(self.config_file_basename, response.url):
+                generic_logger.info(
+                    "Saving HTML to cache for: %s", response.url)
+                save_html_to_cache(self.config_file_basename,
+                                   response.url, response.text)
             current_level = response.meta.get("level", 0)
             parent_data = response.meta.get("parent_item", {})
             generic_logger.info("Parsing level %s for URL: %s",

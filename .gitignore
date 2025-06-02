@@ -1,6 +1,3 @@
-poc/poc/spiders/eit.json
-config.yaml
-eit.yaml
 venv
 .vscode
 __pycache__
@@ -8,4 +5,4 @@ __pycache__
 config
 output
 logs
-poc/poc/spiders/shopclues_pipeline4.json
+cache
