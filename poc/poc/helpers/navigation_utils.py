@@ -1,6 +1,6 @@
 import scrapy
 from poc.logging_config import generic_logger
-from poc.utils import convert_absolute_url
+from poc.utils import convert_absolute_url, is_url_field
 
 
 def handle_navigation_blocks(response, parsed_html, level_config, parent_data, current_level, config):
@@ -25,6 +25,8 @@ def handle_navigation_blocks(response, parsed_html, level_config, parent_data, c
                     value = parent_data.get(key, "")
                 else:
                     value = container.xpath(expr).get(default="").strip()
+                    if is_url_field(value):
+                        value = convert_absolute_url(value, response)
                 if attr == "menu":
                     nav_item[f"menu_{level_suffix}"] = value
                 elif attr == "menu_link":

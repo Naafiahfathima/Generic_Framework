@@ -38,8 +38,11 @@ def flatten_records(records):
 
     # Step 4: Flatten field values uniformly
     flattened = dict(common)
+    # matches menu_1, menu_2_link, etc.
+    menu_pattern = re.compile(r"menu_\d+(_link)?$")
+
     for key, values in field_buckets.items():
-        base_key = re.sub(r"_\d+(\.\d+)*$", "", key)
+        base_key = key  # do not strip level
         flat_values = []
         for v in values:
             if isinstance(v, list):
@@ -47,10 +50,11 @@ def flatten_records(records):
             else:
                 flat_values.append(v)
 
-        unique_values = list(dict.fromkeys(flat_values))
+        unique_values = list(dict.fromkeys(flat_values))  # preserve order
 
-        # No filter-specific treatment
-        if len(unique_values) == 1:
+        if menu_pattern.match(base_key):
+            flattened[base_key] = sorted(set(unique_values))
+        elif len(unique_values) == 1:
             flattened[base_key] = unique_values[0]
         else:
             flattened[base_key] = sorted(set(unique_values))

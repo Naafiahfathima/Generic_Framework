@@ -171,6 +171,7 @@ class GenericSpider(scrapy.Spider):
 
                 # Merge and deduplicate
                 include_keys = list(dict.fromkeys(config_keys + dynamic_keys))
+                # include_keys = [k for k in include_keys if k != "menu"]
 
                 generic_logger.debug(
                     "Include keys for final level injection: %s", include_keys)
