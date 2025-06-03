@@ -146,13 +146,18 @@ class GenericSpider(scrapy.Spider):
                     encoding='utf-8',
                     request=response.request,
                 )
-            elif (
-                self.cache_data
-                and not is_cached(self.config_file_basename, response.url)
-                and response.status == 200
+            is_valid_html_response = (
+                response.status == 200
                 and "text/html" in response.headers.get("Content-Type", b"").decode()
                 and response.text.strip()
-            ):
+            )
+
+            should_write_to_cache = (
+                not self.cache_data or not is_cached(
+                    self.config_file_basename, response.url)
+            )
+
+            if is_valid_html_response and should_write_to_cache:
                 generic_logger.info(
                     "Saving HTML to cache for: %s", response.url)
                 save_html_to_cache(self.config_file_basename,
