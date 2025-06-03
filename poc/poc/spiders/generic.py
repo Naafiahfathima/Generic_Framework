@@ -10,7 +10,7 @@ from poc.helpers.navigation_utils import handle_navigation_blocks
 from poc.helpers.pagination_utils import _handle_pagination
 from poc.helpers.selenium_utils import close_driver, render_page_with_selenium
 from poc.logging_config import generic_logger, setup_logging
-from poc.utils import load_config, merge_dicts
+from poc.utils import load_config, merge_dicts, get_headers_for_level
 from scrapy.http import HtmlResponse
 
 
@@ -96,7 +96,8 @@ class GenericSpider(scrapy.Spider):
                 generic_logger.debug("Requesting fresh URL: %s", url)
                 yield scrapy.Request(
                     url,
-                    headers=self.default_headers,
+                    headers=get_headers_for_level(self.config.get(
+                        "level_0", {}), self.default_headers),
                     meta={"level": 0},
                     callback=self.parse
                 )
@@ -134,11 +135,29 @@ class GenericSpider(scrapy.Spider):
         based on the current config level and page content.
         """
         try:
-            if self.cache_data and not is_cached(self.config_file_basename, response.url):
+            if self.cache_data and is_cached(self.config_file_basename, response.url):
+                generic_logger.info(
+                    "Loading cached HTML for: %s", response.url)
+                cached_html = load_cached_html(
+                    self.config_file_basename, response.url)
+                response = HtmlResponse(
+                    url=response.url,
+                    body=cached_html,
+                    encoding='utf-8',
+                    request=response.request,
+                )
+            elif (
+                self.cache_data
+                and not is_cached(self.config_file_basename, response.url)
+                and response.status == 200
+                and "text/html" in response.headers.get("Content-Type", b"").decode()
+                and response.text.strip()
+            ):
                 generic_logger.info(
                     "Saving HTML to cache for: %s", response.url)
                 save_html_to_cache(self.config_file_basename,
                                    response.url, response.text)
+
             current_level = response.meta.get("level", 0)
             parent_data = response.meta.get("parent_item", {})
             generic_logger.info("Parsing level %s for URL: %s",
@@ -152,7 +171,8 @@ class GenericSpider(scrapy.Spider):
                 generic_logger.debug(
                     "Handling navigation block at level %s", current_level)
                 yield from handle_navigation_blocks(
-                    response, parsed_html, level_config, parent_data, current_level, self.config
+                    response, parsed_html, level_config, parent_data, current_level, self.config, get_headers_for_level(
+                        level_config, self.default_headers)
                 )
 
             is_final_level = self._is_final_level(current_level)
@@ -170,7 +190,8 @@ class GenericSpider(scrapy.Spider):
                         generic_logger.debug(
                             "Filtered page: pagination enabled in config.")
                         yield from _handle_pagination(
-                            response, level_config, current_level, self.default_headers, self.parse
+                            response, level_config, current_level, get_headers_for_level(
+                                level_config, self.default_headers), self.parse
                         )
                     else:
                         generic_logger.debug(
@@ -180,7 +201,8 @@ class GenericSpider(scrapy.Spider):
                         generic_logger.debug(
                             "Unfiltered page: applying pagination.")
                         yield from _handle_pagination(
-                            response, level_config, current_level, self.default_headers, self.parse
+                            response, level_config, current_level, get_headers_for_level(
+                                level_config, self.default_headers), self.parse
                         )
 
             # FINAL EXTRACTION: Always extract data (filtered or unfiltered)
@@ -211,8 +233,7 @@ class GenericSpider(scrapy.Spider):
                 )
 
             # FILTER APPLICATION: Only apply if NOT already applied
-            query_params = parse_qs(urlparse(response.url).query)
-            is_paginated = "p" in query_params
+            is_paginated = response.meta.get("pagination_applied", False)
 
             # apply filters ONLY once, not from paginated pages
             if is_final_level and not filtered_applied and not is_paginated:
@@ -224,7 +245,7 @@ class GenericSpider(scrapy.Spider):
                         "Final level reached. Filters are enabled. Applying filters now.")
                     filter_config = self.config.get("filters", {})
                     if filter_config.get("anchor-href", False) == True:
-                        yield from apply_anchor_href_filters(response, filter_config, self.default_headers)
+                        yield from apply_anchor_href_filters(response, filter_config, get_headers_for_level(level_config, self.default_headers))
 
                     # elif filter_config.get("query-param", False) == True:
                     #     yield from apply_query_param_filters(response, filter_config, self.default_headers)

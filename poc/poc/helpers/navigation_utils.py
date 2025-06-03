@@ -3,7 +3,7 @@ from poc.logging_config import generic_logger
 from poc.utils import convert_absolute_url, is_url_field
 
 
-def handle_navigation_blocks(response, parsed_html, level_config, parent_data, current_level, config):
+def handle_navigation_blocks(response, parsed_html, level_config, parent_data, current_level, config, headers):
     block_config = level_config.get("block", {})
     container_expr = block_config.get("container", "")
     extraction_type = block_config.get("type", "xpath").lower()
@@ -63,7 +63,7 @@ def handle_navigation_blocks(response, parsed_html, level_config, parent_data, c
                 generic_logger.debug("Following next level URL: %s", next_url)
                 yield scrapy.Request(
                     next_url,
-                    headers=response.request.headers,
+                    headers=headers,
                     meta={
                         "level": current_level + 1,
                         "parent_item": {**parent_data, **nav_item}

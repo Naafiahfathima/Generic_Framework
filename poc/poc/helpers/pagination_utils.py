@@ -22,6 +22,7 @@ def _handle_pagination(response, level_config, current_level, default_headers, p
         if page_limit is None or current_pag_count < page_limit:
             meta = response.meta.copy()
             meta["pagination_count"] = current_pag_count + 1
+            meta["pagination_applied"] = True
             generic_logger.info(
                 "Following pagination link at level %s: %s", current_level, next_page)
             yield response.follow(
