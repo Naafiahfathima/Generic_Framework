@@ -1,9 +1,11 @@
 import scrapy
+from poc.helpers.cache_utils import is_cached, load_cached_html
 from poc.logging_config import generic_logger
 from poc.utils import convert_absolute_url, is_url_field
+from scrapy.http import HtmlResponse
 
 
-def handle_navigation_blocks(response, parsed_html, level_config, parent_data, current_level, config, headers):
+def handle_navigation_blocks(response, spider, parsed_html, level_config, parent_data, current_level, config, headers):
     block_config = level_config.get("block", {})
     container_expr = block_config.get("container", "")
     extraction_type = block_config.get("type", "xpath").lower()
@@ -61,12 +63,37 @@ def handle_navigation_blocks(response, parsed_html, level_config, parent_data, c
             if next_url:
                 next_url = convert_absolute_url(next_url, response)
                 generic_logger.debug("Following next level URL: %s", next_url)
-                yield scrapy.Request(
-                    next_url,
-                    headers=headers,
-                    meta={
-                        "level": current_level + 1,
-                        "parent_item": {**parent_data, **nav_item}
-                    },
-                    callback=response.request.callback
-                )
+                if spider.cache_data and is_cached(spider.config_file_basename, next_url):
+                    generic_logger.info(
+                        "[CACHE] Loading cached HTML in navigation for: %s", next_url)
+                    cached_html = load_cached_html(
+                        spider.config_file_basename, next_url)
+
+                    fake_request = scrapy.Request(
+                        url=next_url,
+                        headers=headers,
+                        meta={
+                            "level": current_level + 1,
+                            "parent_item": {**parent_data, **nav_item}
+                        }
+                    )
+
+                    fake_response = HtmlResponse(
+                        url=next_url,
+                        body=cached_html,
+                        encoding="utf-8",
+                        request=fake_request
+                    )
+
+                    yield from spider.parse(fake_response)
+
+                else:
+                    yield scrapy.Request(
+                        next_url,
+                        headers=headers,
+                        meta={
+                            "level": current_level + 1,
+                            "parent_item": {**parent_data, **nav_item}
+                        },
+                        callback=response.request.callback
+                    )

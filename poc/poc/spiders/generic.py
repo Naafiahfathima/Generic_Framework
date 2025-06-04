@@ -176,7 +176,7 @@ class GenericSpider(scrapy.Spider):
                 generic_logger.debug(
                     "Handling navigation block at level %s", current_level)
                 yield from handle_navigation_blocks(
-                    response, parsed_html, level_config, parent_data, current_level, self.config, get_headers_for_level(
+                    response, self, parsed_html, level_config, parent_data, current_level, self.config, get_headers_for_level(
                         level_config, self.default_headers)
                 )
 
@@ -195,7 +195,7 @@ class GenericSpider(scrapy.Spider):
                         generic_logger.debug(
                             "Filtered page: pagination enabled in config.")
                         yield from _handle_pagination(
-                            response, level_config, current_level, get_headers_for_level(
+                            response, self, level_config, current_level, get_headers_for_level(
                                 level_config, self.default_headers), self.parse
                         )
                     else:
@@ -206,7 +206,7 @@ class GenericSpider(scrapy.Spider):
                         generic_logger.debug(
                             "Unfiltered page: applying pagination.")
                         yield from _handle_pagination(
-                            response, level_config, current_level, get_headers_for_level(
+                            response, self, level_config, current_level, get_headers_for_level(
                                 level_config, self.default_headers), self.parse
                         )
 
