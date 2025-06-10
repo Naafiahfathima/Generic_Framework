@@ -1,9 +1,11 @@
 import scrapy
 from poc.logging_config import generic_logger
 from poc.utils import convert_absolute_url
+from poc.helpers.cache_utils import is_cached, load_cached_html
+from scrapy.http import HtmlResponse
 
 
-def apply_anchor_href_filters(response, filter_config, default_headers):
+def apply_anchor_href_filters(response, spider, filter_config, default_headers):
     container_xpath = filter_config.get("container_xpath")
     attributes = filter_config.get("attributes", {})
     value_xpath = attributes.get("filter_values_xpath")
@@ -53,14 +55,26 @@ def apply_anchor_href_filters(response, filter_config, default_headers):
                     "filter_field": group
                 })
 
-                yield scrapy.Request(
-                    url=filtered_url,
-                    headers=default_headers,
-                    meta=meta,
-                    callback=response.request.callback,
-                    dont_filter=True  # avoids double crawl of same filter URL
-                )
-            continue
+                if spider.cache_data and is_cached(spider.config_file_basename, filtered_url):
+                    spider.logger.info(
+                        "[CACHE] Loading cached HTML for filtered URL: %s", filtered_url
+                    )
+                    cached_html = load_cached_html(
+                        spider.config_file_basename, filtered_url)
+                    fake_request = scrapy.Request(
+                        url=filtered_url, headers=default_headers, meta=meta)
+                    fake_response = HtmlResponse(
+                        url=filtered_url, body=cached_html, encoding="utf-8", request=fake_request)
+                    yield from spider.parse(fake_response)
+                else:
+                    yield scrapy.Request(
+                        url=filtered_url,
+                        headers=default_headers,
+                        meta=meta,
+                        callback=response.request.callback,
+                        dont_filter=True
+                    )
+                continue
 
         # Normal mode with filter_section matching
         for section in filter_sections:
@@ -90,10 +104,22 @@ def apply_anchor_href_filters(response, filter_config, default_headers):
                     "filter_field": filter_name
                 })
 
-                yield scrapy.Request(
-                    url=filtered_url,
-                    headers=default_headers,
-                    meta=meta,
-                    callback=response.request.callback,
-                    dont_filter=True
-                )
+                if spider.cache_data and is_cached(spider.config_file_basename, filtered_url):
+                    spider.logger.info(
+                        "[CACHE] Loading cached HTML for filtered URL: %s", filtered_url
+                    )
+                    cached_html = load_cached_html(
+                        spider.config_file_basename, filtered_url)
+                    fake_request = scrapy.Request(
+                        url=filtered_url, headers=default_headers, meta=meta)
+                    fake_response = HtmlResponse(
+                        url=filtered_url, body=cached_html, encoding="utf-8", request=fake_request)
+                    yield from spider.parse(fake_response)
+                else:
+                    yield scrapy.Request(
+                        url=filtered_url,
+                        headers=default_headers,
+                        meta=meta,
+                        callback=response.request.callback,
+                        dont_filter=True
+                    )

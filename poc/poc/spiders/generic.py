@@ -1,5 +1,5 @@
 import os
-from urllib.parse import parse_qs, urlparse
+import time
 
 import scrapy
 from dotenv import load_dotenv
@@ -86,11 +86,9 @@ class GenericSpider(scrapy.Spider):
                     body=cached_html,
                     encoding='utf-8',
                     request=scrapy.Request(
-                        url=url, headers=self.default_headers),
+                        url=url, headers=self.default_headers, callback=self.parse, meta={"level": 0})
                 )
-                # Add a dummy request so .parse has context
-                response.request = scrapy.Request(
-                    url=url, headers=self.default_headers)
+
                 yield from self.parse(response)
             else:
                 generic_logger.debug("Requesting fresh URL: %s", url)
@@ -134,6 +132,7 @@ class GenericSpider(scrapy.Spider):
         Handles navigation, filter application, pagination, and final item extraction
         based on the current config level and page content.
         """
+        start_time = time.time()
         try:
             if self.cache_data and is_cached(self.config_file_basename, response.url):
                 generic_logger.info(
@@ -162,7 +161,8 @@ class GenericSpider(scrapy.Spider):
                     "Saving HTML to cache for: %s", response.url)
                 save_html_to_cache(self.config_file_basename,
                                    response.url, response.text)
-
+            t1 = time.time()
+            generic_logger.info("Time to load cache: %.3fs", t1 - start_time)
             current_level = response.meta.get("level", 0)
             parent_data = response.meta.get("parent_item", {})
             generic_logger.info("Parsing level %s for URL: %s",
@@ -170,8 +170,11 @@ class GenericSpider(scrapy.Spider):
 
             level_config = self.config.get(f"level_{current_level}")
             parsed_html = self._get_parsed_selector(response, level_config)
+            t2 = time.time()
+            generic_logger.info("Time to parse HTML: %.3fs", t2 - t1)
 
             # Handle navigation to next level
+            nav_start = time.time()
             if level_config and "block" in level_config:
                 generic_logger.debug(
                     "Handling navigation block at level %s", current_level)
@@ -179,6 +182,9 @@ class GenericSpider(scrapy.Spider):
                     response, self, parsed_html, level_config, parent_data, current_level, self.config, get_headers_for_level(
                         level_config, self.default_headers)
                 )
+            nav_end = time.time()
+            generic_logger.info(
+                "Time for navigation: %.3fs", nav_end - nav_start)
 
             is_final_level = self._is_final_level(current_level)
             filtered_applied = response.meta.get("filtered_applied", False)
@@ -232,10 +238,13 @@ class GenericSpider(scrapy.Spider):
                     "Include keys for final level injection: %s", include_keys)
                 generic_logger.debug(
                     "Passing parent_data to listings: %s", parent_data)
-
+                ext_start = time.time()
                 yield from extract_items_from_final_level(
                     response, parsed_html, self.config, parent_data, include_keys
                 )
+                ext_end = time.time()
+                generic_logger.info(
+                    "Time for extraction: %.3fs", ext_end - ext_start)
 
             # FILTER APPLICATION: Only apply if NOT already applied
             is_paginated = response.meta.get("pagination_applied", False)
@@ -250,7 +259,7 @@ class GenericSpider(scrapy.Spider):
                         "Final level reached. Filters are enabled. Applying filters now.")
                     filter_config = self.config.get("filters", {})
                     if filter_config.get("anchor-href", False) == True:
-                        yield from apply_anchor_href_filters(response, filter_config, get_headers_for_level(level_config, self.default_headers))
+                        yield from apply_anchor_href_filters(response, self, filter_config, get_headers_for_level(level_config, self.default_headers))
 
                     # elif filter_config.get("query-param", False) == True:
                     #     yield from apply_query_param_filters(response, filter_config, self.default_headers)
@@ -263,7 +272,9 @@ class GenericSpider(scrapy.Spider):
         except Exception as e:
             generic_logger.error("Exception occurred during parsing level %s: %s", response.meta.get(
                 "level", '?'), str(e), exc_info=True)
-
+        end_time = time.time()
+        generic_logger.info("Total parse time for %s: %.3fs",
+                            response.url, end_time - start_time)
     # def closed(self, reason):
     #     generic_logger.info("Spider is closing. Reason: %s", reason)
     #     close_driver()
