@@ -81,15 +81,15 @@ class GenericSpider(scrapy.Spider):
             if self.cache_data and is_cached(self.config_file_basename, url):
                 generic_logger.info("Loading cached HTML for: %s", url)
                 cached_html = load_cached_html(self.config_file_basename, url)
-                response = HtmlResponse(
+                yield scrapy.Request(
                     url=url,
-                    body=cached_html,
-                    encoding='utf-8',
-                    request=scrapy.Request(
-                        url=url, headers=self.default_headers, callback=self.parse, meta={"level": 0})
+                    headers=get_headers_for_level(self.config.get(
+                        "level_0", {}), self.default_headers),
+                    meta={"level": 0, "cached_html": cached_html},
+                    callback=self.parse,
+                    dont_filter=True
                 )
 
-                yield from self.parse(response)
             else:
                 generic_logger.debug("Requesting fresh URL: %s", url)
                 yield scrapy.Request(
@@ -134,16 +134,13 @@ class GenericSpider(scrapy.Spider):
         """
         start_time = time.time()
         try:
-            if self.cache_data and is_cached(self.config_file_basename, response.url):
-                generic_logger.info(
-                    "Loading cached HTML for: %s", response.url)
-                cached_html = load_cached_html(
-                    self.config_file_basename, response.url)
+            if "cached_html" in response.meta:
+                body = response.meta.pop("cached_html")
                 response = HtmlResponse(
                     url=response.url,
-                    body=cached_html,
-                    encoding='utf-8',
-                    request=response.request,
+                    body=body,
+                    encoding="utf-8",
+                    request=response.request
                 )
             is_valid_html_response = (
                 response.status == 200

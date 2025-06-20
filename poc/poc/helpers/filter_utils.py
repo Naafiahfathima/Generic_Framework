@@ -2,7 +2,6 @@ import scrapy
 from poc.logging_config import generic_logger
 from poc.utils import convert_absolute_url
 from poc.helpers.cache_utils import is_cached, load_cached_html
-from scrapy.http import HtmlResponse
 
 
 def apply_anchor_href_filters(response, spider, filter_config, default_headers):
@@ -61,11 +60,13 @@ def apply_anchor_href_filters(response, spider, filter_config, default_headers):
                     )
                     cached_html = load_cached_html(
                         spider.config_file_basename, filtered_url)
-                    fake_request = scrapy.Request(
-                        url=filtered_url, headers=default_headers, meta=meta)
-                    fake_response = HtmlResponse(
-                        url=filtered_url, body=cached_html, encoding="utf-8", request=fake_request)
-                    yield from spider.parse(fake_response)
+                    yield scrapy.Request(
+                        url=filtered_url,
+                        headers=default_headers,
+                        meta={**meta, "cached_html": cached_html},
+                        callback=spider.parse,
+                        dont_filter=True
+                    )
                 else:
                     yield scrapy.Request(
                         url=filtered_url,
@@ -110,11 +111,13 @@ def apply_anchor_href_filters(response, spider, filter_config, default_headers):
                     )
                     cached_html = load_cached_html(
                         spider.config_file_basename, filtered_url)
-                    fake_request = scrapy.Request(
-                        url=filtered_url, headers=default_headers, meta=meta)
-                    fake_response = HtmlResponse(
-                        url=filtered_url, body=cached_html, encoding="utf-8", request=fake_request)
-                    yield from spider.parse(fake_response)
+                    yield scrapy.Request(
+                        url=filtered_url,
+                        headers=default_headers,
+                        meta={**meta, "cached_html": cached_html},
+                        callback=spider.parse,
+                        dont_filter=True
+                    )
                 else:
                     yield scrapy.Request(
                         url=filtered_url,

@@ -48,11 +48,16 @@ ROBOTSTXT_OBEY = False
 #    "poc.middlewares.PocSpiderMiddleware": 543,
 # }
 
+# OFFLINE_CACHE_ONLY = True
+# DOWNLOADER_HANDLERS = {
+#     "http": None,
+#     "https": None,
+# }
 # Enable or disable downloader middlewares
 # See https://docs.scrapy.org/en/latest/topics/downloader-middleware.html
-# DOWNLOADER_MIDDLEWARES = {
-#    "poc.middlewares.PocDownloaderMiddleware": 543,
-# }
+DOWNLOADER_MIDDLEWARES = {
+    'poc.middlewares.CacheMiddleware': 100,
+}
 
 # Enable or disable extensions
 # See https://docs.scrapy.org/en/latest/topics/extensions.html

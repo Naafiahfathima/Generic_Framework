@@ -69,23 +69,17 @@ def handle_navigation_blocks(response, spider, parsed_html, level_config, parent
                     cached_html = load_cached_html(
                         spider.config_file_basename, next_url)
 
-                    fake_request = scrapy.Request(
+                    yield scrapy.Request(
                         url=next_url,
                         headers=headers,
                         meta={
                             "level": current_level + 1,
-                            "parent_item": {**parent_data, **nav_item}
-                        }
+                            "parent_item": {**parent_data, **nav_item},
+                            "cached_html": cached_html,
+                        },
+                        callback=spider.parse,
+                        dont_filter=True
                     )
-
-                    fake_response = HtmlResponse(
-                        url=next_url,
-                        body=cached_html,
-                        encoding="utf-8",
-                        request=fake_request
-                    )
-
-                    yield from spider.parse(fake_response)
 
                 else:
                     yield scrapy.Request(

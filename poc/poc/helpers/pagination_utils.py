@@ -6,6 +6,10 @@ from scrapy.http import HtmlResponse
 
 
 def _handle_pagination(response, spider, level_config, current_level, default_headers, parse_callback):
+    """
+    Handles pagination for a given response and level configuration.
+    Follows the next page link if available, using cache if enabled.
+    """
     try:
         page_config = level_config.get("pagination", {})
         if page_config.get("enabled", False) != True:
@@ -29,24 +33,18 @@ def _handle_pagination(response, spider, level_config, current_level, default_he
             generic_logger.info(
                 "Following pagination link at level %s: %s", current_level, next_page)
             if spider.cache_data and is_cached(spider.config_file_basename, next_page):
-                spider.logger.info(
+                spider.logger.debug(
                     "[CACHE] Loading cached HTML for paginated URL: %s", next_page)
                 cached_html = load_cached_html(
                     spider.config_file_basename, next_page)
 
-                fake_request = scrapy.Request(
+                yield scrapy.Request(
                     url=next_page,
                     headers=default_headers,
-                    meta=meta
+                    meta={**meta, "cached_html": cached_html},
+                    callback=parse_callback,
+                    dont_filter=True
                 )
-
-                fake_response = HtmlResponse(
-                    url=next_page,
-                    body=cached_html,
-                    encoding='utf-8',
-                    request=fake_request
-                )
-                yield from parse_callback(fake_response)
 
             else:
                 yield response.follow(

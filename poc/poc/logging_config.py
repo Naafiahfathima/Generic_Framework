@@ -40,23 +40,13 @@ def setup_logging(log_level=logging.DEBUG):
                 'encoding': 'utf-8'
             }
         },
-        # 'loggers': {
-        #     'scrapy': {
-        #         'handlers': ['console', 'file'],
-        #         'level': 'INFO',
-        #         'propagate': False
-        #     },
-        #     'selenium': {
-        #         'handlers': ['console', 'file'],
-        #         'level': 'INFO',
-        #         'propagate': False
-        #     },
-        #     'webdriver_manager': {
-        #         'handlers': ['console', 'file'],
-        #         'level': 'INFO',
-        #         'propagate': False
-        #     }
-        # },
+        'loggers': {
+            'generic_logger': {
+                'handlers': ['console', 'file'],
+                'level': 'INFO',
+                'propagate': False
+            },
+        },
         'root': {
             'handlers': ['console', 'file'],
             'level': 'INFO'
