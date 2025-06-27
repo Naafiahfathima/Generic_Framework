@@ -1,37 +1,41 @@
 import scrapy
 from poc.logging_config import generic_logger
-from poc.utils import convert_absolute_url
+from poc.utils import convert_absolute_url, parse_selector_expression
 from poc.helpers.cache_utils import is_cached, load_cached_html
 
 
 def apply_anchor_href_filters(response, spider, filter_config, default_headers):
-    container_xpath = filter_config.get("container_xpath")
+    container_path = filter_config.get("container_path")
     attributes = filter_config.get("attributes", {})
-    value_xpath = attributes.get("filter_values_xpath")
-    link_xpath = attributes.get("filter_values_link")
-    group_xpath = attributes.get("filter_group_xpath")
+    value_path = attributes.get("filter_values_path")
+    link_path = attributes.get("filter_values_link")
+    group_path = attributes.get("filter_group_path")
     filter_sections = filter_config.get("filter_section")
     fallback_mode = False
 
-    if not container_xpath or not value_xpath or not link_xpath:
+    if not container_path or not value_path or not link_path:
         generic_logger.warning(
-            "Missing required filter config: container_xpath, value_xpath or link_xpath.")
+            "Missing required filter config: container_path, value_path or link_path.")
         return
 
     if not filter_sections:
         fallback_mode = True
         generic_logger.warning(
-            "No filter_section defined — fallback mode enabled: applying all filters grouped by filter_group_xpath.")
+            "No filter_section defined — fallback mode enabled: applying all filters grouped by filter_group_path.")
 
-    containers = response.xpath(container_xpath)
+    containers = parse_selector_expression(container_path, response)
     generic_logger.info("Found %d filter containers", len(containers))
 
     for container in containers:
         try:
-            label = container.xpath(value_xpath).get(default="").strip()
-            link = container.xpath(link_xpath).get(default="").strip()
-            group = container.xpath(group_xpath).get(
-                default="").strip().lower() if group_xpath else "filters"
+            label = parse_selector_expression(
+                value_path, container).get(default="").strip()
+            link = parse_selector_expression(
+                link_path, container).get(default="").strip()
+            group = parse_selector_expression(group_path, container).get(
+                default="").strip().lower() if group_path else "filters"
+            generic_logger.info(
+                "FILTER: Extracted label='%s', link='%s', group='%s'", label, link, group)
         except Exception as e:
             generic_logger.warning(
                 "Error extracting filter item: %s", e, exc_info=True)
@@ -81,11 +85,17 @@ def apply_anchor_href_filters(response, spider, filter_config, default_headers):
         for section in filter_sections:
             section_name = section.get("filter_name", "").lower()
             if group != section_name:
+                generic_logger.debug(
+                    "SKIP: Group '%s' != section_name '%s'", group, section_name)
                 continue
 
             includes = [val.lower()
                         for val in section.get("filter_values", [])]
+            generic_logger.debug(
+                "CHECKING: '%s' in %s (for group '%s')", check_val, includes, group)
             if includes and check_val not in includes:
+                generic_logger.debug(
+                    "SKIP: Label '%s' not in includes list", check_val)
                 continue
 
             matched_section = section

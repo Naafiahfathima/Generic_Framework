@@ -1,16 +1,13 @@
 import scrapy
 from poc.helpers.cache_utils import is_cached, load_cached_html
 from poc.logging_config import generic_logger
-from poc.utils import convert_absolute_url, is_url_field
-from scrapy.http import HtmlResponse
+from poc.utils import convert_absolute_url, is_url_field, parse_selector_expression
 
 
 def handle_navigation_blocks(response, spider, parsed_html, level_config, parent_data, current_level, config, headers):
     block_config = level_config.get("block", {})
     container_expr = block_config.get("container", "")
-    extraction_type = block_config.get("type", "xpath").lower()
-    containers = parsed_html.xpath(
-        container_expr) if extraction_type == "xpath" else []
+    containers = parse_selector_expression(container_expr, parsed_html)
     attribute_to_match = block_config.get("attribute_to_match")
     include_list = [val.lower() for val in block_config.get("include", [])]
     level_suffix = f"{current_level + 1}"
@@ -22,13 +19,10 @@ def handle_navigation_blocks(response, spider, parsed_html, level_config, parent
         nav_item = {}
         for attr, expr in block_config.get("attributes", {}).items():
             try:
-                if expr.startswith("{{") and expr.endswith("}}"):
-                    key = expr[2:-2].strip()
-                    value = parent_data.get(key, "")
-                else:
-                    value = container.xpath(expr).get(default="").strip()
-                    if is_url_field(value):
-                        value = convert_absolute_url(value, response)
+                value = parse_selector_expression(
+                    expr, container).get(default="").strip()
+                if is_url_field(value):
+                    value = convert_absolute_url(value, response)
                 if attr == "menu":
                     nav_item[f"menu_{level_suffix}"] = value
                 elif attr == "menu_link":
@@ -59,7 +53,8 @@ def handle_navigation_blocks(response, spider, parsed_html, level_config, parent
         next_level_config = config.get(f"level_{current_level + 1}")
 
         if next_url_expr and next_level_config:
-            next_url = container.xpath(next_url_expr).get()
+            next_url = parse_selector_expression(
+                next_url_expr, container).get()
             if next_url:
                 next_url = convert_absolute_url(next_url, response)
                 generic_logger.debug("Following next level URL: %s", next_url)

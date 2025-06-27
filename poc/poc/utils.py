@@ -1,6 +1,9 @@
 import json
-import yaml
+import re
+
 import validators
+import yaml
+from poc.logging_config import generic_logger
 
 
 def get_headers_for_level(level_config, default_headers):
@@ -62,3 +65,48 @@ def extract_and_filter_records(redis_client, redis_hash_key, fields_to_include=N
                     f"Error parsing Redis field {redis_field_key}: {e}")
 
     return filtered_records
+
+
+def parse_selector_expression(expr, container, default_type="xpath"):
+    """
+    Parses and evaluates a selector expression like 'xpath("//div")', 'css(".title")', or 'regex("\\d+")'.
+    Defaults to xpath if no prefix is given.
+    Returns an object with a `.get(default)` method for compatibility.
+    """
+    class Wrapper:
+        def __init__(self, results):
+            self.results = results
+
+        def get(self, default=""):
+            return self.results[0] if self.results else default
+
+        def getall(self):
+            return self.results
+
+        def __len__(self):
+            return len(self.results)
+
+    if not expr:
+        return Wrapper([])
+
+    expr = expr.strip()
+    match = re.match(r"^(xpath|css|regex)\((.*)\)$", expr, re.IGNORECASE)
+    if match:
+        selector_type, inner_expr = match.groups()
+        selector_type = selector_type.lower()
+        inner_expr = inner_expr.strip().strip('"\'')
+    else:
+        selector_type, inner_expr = default_type.lower(), expr
+
+    if selector_type == "xpath":
+        return container.xpath(inner_expr)
+    elif selector_type == "css":
+        return container.css(inner_expr)
+    elif selector_type == "regex":
+        html = container.get() if hasattr(container, "get") else str(container)
+        matches = re.findall(inner_expr, html)
+        generic_logger.debug(
+            f"[REGEX DEBUG] Pattern: {inner_expr} | Matches found: {matches}")
+        return Wrapper(matches)
+    else:
+        raise ValueError(f"Unsupported selector type: {selector_type}")

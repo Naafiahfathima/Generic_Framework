@@ -1,8 +1,7 @@
 import scrapy
 from poc.helpers.cache_utils import is_cached, load_cached_html
 from poc.logging_config import generic_logger
-from poc.utils import convert_absolute_url
-from scrapy.http import HtmlResponse
+from poc.utils import convert_absolute_url, parse_selector_expression
 
 
 def _handle_pagination(response, spider, level_config, current_level, default_headers, parse_callback):
@@ -16,7 +15,7 @@ def _handle_pagination(response, spider, level_config, current_level, default_he
             return
 
         page_expr = page_config.get("next_page", "")
-        next_page = response.xpath(page_expr).get()
+        next_page = parse_selector_expression(page_expr, response).get()
         if not next_page:
             generic_logger.info(
                 "No next page found at level %s", current_level)
