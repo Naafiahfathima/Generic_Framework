@@ -6,3 +6,4 @@ config
 output
 logs
 cache
+*.env

@@ -1,10 +1,29 @@
+"""Utilities for applying anchor href-based filters in Scrapy spiders, supporting both fallback and section-based filtering, with cache support."""
 import scrapy
+from typing import Any, Dict, Generator
 from poc.logging_config import generic_logger
 from poc.utils import convert_absolute_url, parse_selector_expression
 from poc.helpers.cache_utils import is_cached, load_cached_html
 
 
-def apply_anchor_href_filters(response, spider, filter_config, default_headers):
+def apply_anchor_href_filters(
+    response: scrapy.http.Response,
+    spider: Any,
+    filter_config: Dict[str, Any],
+    default_headers: Dict[str, str]
+) -> Generator[scrapy.Request, None, None]:
+    """
+    Applies anchor href-based filters to a Scrapy response, yielding filtered requests.
+
+    Args:
+        response (scrapy.http.Response): The response object to filter.
+        spider (Any): The spider instance (should have cache_data and config_file_basename attributes).
+        filter_config (Dict[str, Any]): The filter configuration dictionary.
+        default_headers (Dict[str, str]): Headers to use for filtered requests.
+
+    Yields:
+        scrapy.Request: Filtered requests for each matching filter value.
+    """
     container_path = filter_config.get("container_path")
     attributes = filter_config.get("attributes", {})
     value_path = attributes.get("filter_values_path")

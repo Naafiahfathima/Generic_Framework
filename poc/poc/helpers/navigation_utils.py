@@ -1,10 +1,37 @@
+"""Utilities for handling navigation blocks in multi-level Scrapy spiders, supporting parent data injection, attribute matching, and cache support."""
 import scrapy
+from typing import Any, Dict, Generator
 from poc.helpers.cache_utils import is_cached, load_cached_html
 from poc.logging_config import generic_logger
 from poc.utils import convert_absolute_url, is_url_field, parse_selector_expression
 
 
-def handle_navigation_blocks(response, spider, parsed_html, level_config, parent_data, current_level, config, headers):
+def handle_navigation_blocks(
+    response: scrapy.http.Response,
+    spider: Any,
+    parsed_html: Any,
+    level_config: Dict[str, Any],
+    parent_data: Dict[str, Any],
+    current_level: int,
+    config: Dict[str, Any],
+    headers: Dict[str, str]
+) -> Generator[scrapy.Request, None, None]:
+    """
+    Handles navigation blocks for a given response and level configuration, yielding requests for the next level.
+
+    Args:
+        response (scrapy.http.Response): The current response object.
+        spider (Any): The spider instance (should have cache_data and config_file_basename attributes).
+        parsed_html (Any): The parsed selector or HTML object.
+        level_config (Dict[str, Any]): The configuration for the current level.
+        parent_data (Dict[str, Any]): Data from parent navigation levels.
+        current_level (int): The current navigation level.
+        config (Dict[str, Any]): The full spider configuration.
+        headers (Dict[str, str]): Headers to use for the next request.
+
+    Yields:
+        scrapy.Request: Requests for the next navigation level.
+    """
     block_config = level_config.get("block", {})
     container_expr = block_config.get("container", "")
     containers = parse_selector_expression(container_expr, parsed_html)

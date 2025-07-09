@@ -1,38 +1,72 @@
+"""General utility functions for configuration loading, URL handling, selector parsing, and Redis record extraction for Scrapy spiders."""
 import json
 import re
+from typing import Any, Callable, Dict, List, Optional, Union
 
 import validators
 import yaml
 from poc.logging_config import generic_logger
 
 
-def get_headers_for_level(level_config, default_headers):
+def get_headers_for_level(level_config: Dict[str, Any], default_headers: Optional[Dict[str, str]]) -> Dict[str, str]:
+    """
+    Get headers for a given config level, falling back to default headers.
+    Args:
+        level_config (Dict[str, Any]): The config for the current level.
+        default_headers (Optional[Dict[str, str]]): Default headers to use if not specified in level_config.
+    Returns:
+        Dict[str, str]: The headers to use for the request.
+    """
     return level_config.get("headers") or default_headers or {}
 
 
-def load_config(path=None):
-    """Load the YAML configuration file."""
+def load_config(path: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Load the YAML configuration file.
+    Args:
+        path (Optional[str]): Path to the YAML file.
+    Returns:
+        Dict[str, Any]: The loaded configuration as a dictionary.
+    """
     with open(path, 'r') as f:
         return yaml.safe_load(f)
 
 
-def convert_absolute_url(url, response):
+def convert_absolute_url(url: str, response: Any) -> str:
     """
-    Ensure the given URL is absolute. 
-    If it's relative, convert it using response.urljoin().
+    Ensure the given URL is absolute. If it's relative, convert it using response.urljoin().
+    Args:
+        url (str): The URL to convert.
+        response (Any): The Scrapy response object.
+    Returns:
+        str: The absolute URL.
     """
     if url and not url.startswith("http"):
         return response.urljoin(url)
     return url
 
 
-def is_url_field(value):
+def is_url_field(value: Any) -> bool:
+    """
+    Determine if a value is a URL or URL-like string.
+    Args:
+        value (Any): The value to check.
+    Returns:
+        bool: True if the value is a URL or URL-like, False otherwise.
+    """
     value = str(value)
     return validators.url(value) or ("/" in value and " " not in value)
 
 
-def merge_dicts(d1, d2):
-    """Merge d2 into d1 recursively."""
+def merge_dicts(d1: Dict[str, Any], d2: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Merge d2 into d1 recursively.
+    Args:
+        d1 (Dict[str, Any]): The base dictionary.
+        d2 (Dict[str, Any]): The dictionary to merge into d1.
+    Returns:
+        Dict[str, Any]: The merged dictionary.
+    """
     for k, v in d2.items():
         if k in d1 and isinstance(d1[k], dict) and isinstance(v, dict):
             merge_dicts(d1[k], v)
@@ -41,10 +75,22 @@ def merge_dicts(d1, d2):
     return d1
 
 
-def extract_and_filter_records(redis_client, redis_hash_key, fields_to_include=None, logger=None):
+def extract_and_filter_records(
+    redis_client: Any,
+    redis_hash_key: str,
+    fields_to_include: Optional[List[str]] = None,
+    logger: Optional[Any] = None
+) -> List[Dict[str, Any]]:
     """
     Extract all items from Redis and filter them to include only specific fields if provided.
     If no fields are provided, all fields will be included.
+    Args:
+        redis_client (Any): The Redis client instance.
+        redis_hash_key (str): The Redis hash key to extract from.
+        fields_to_include (Optional[List[str]]): Fields to include in the output.
+        logger (Optional[Any]): Logger for error reporting.
+    Returns:
+        List[Dict[str, Any]]: The filtered records.
     """
     raw_records = redis_client.hgetall(redis_hash_key)
     apply_filter = bool(fields_to_include)
@@ -67,11 +113,21 @@ def extract_and_filter_records(redis_client, redis_hash_key, fields_to_include=N
     return filtered_records
 
 
-def parse_selector_expression(expr, container, default_type="xpath"):
+def parse_selector_expression(
+    expr: str,
+    container: Any,
+    default_type: str = "xpath"
+) -> Any:
     """
     Parses and evaluates a selector expression like 'xpath("//div")', 'css(".title")', or 'regex("\\d+")'.
     Defaults to xpath if no prefix is given.
     Returns an object with a `.get(default)` method for compatibility.
+    Args:
+        expr (str): The selector expression.
+        container (Any): The selector or response to apply the expression to.
+        default_type (str): The default selector type if not specified.
+    Returns:
+        Any: The selector result or a Wrapper with .get()/.getall().
     """
     class Wrapper:
         def __init__(self, results):

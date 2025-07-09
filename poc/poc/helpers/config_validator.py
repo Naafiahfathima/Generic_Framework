@@ -1,3 +1,4 @@
+"""Validation utilities and Pydantic models for Scrapy YAML configuration files, including filter, listings, pagination, navigation, and meta config schemas."""
 import os
 import re
 from typing import Dict, List, Optional, Union
@@ -8,17 +9,44 @@ from pydantic import (BaseModel, Field, field_validator,
                       model_validator)
 
 
-def is_selector(value):
+def is_selector(value: str) -> bool:
+    """
+    Check if a string is a selector expression (xpath, css, or regex).
+
+    Args:
+        value (str): The value to check.
+
+    Returns:
+        bool: True if the value is a selector expression, False otherwise.
+    """
     return isinstance(value, str) and (value.strip().startswith("xpath(") or value.strip().startswith("css(") or value.strip().startswith("regex("))
 
 
-def load_and_validate_base_config(path):
+def load_and_validate_base_config(path: str) -> 'ScrapyConfig':
+    """
+    Load and validate the base YAML config file using Pydantic.
+
+    Args:
+        path (str): Path to the YAML config file.
+
+    Returns:
+        ScrapyConfig: The validated ScrapyConfig object.
+    """
     with open(path, "r", encoding="utf-8") as f:
         config_dict = yaml.safe_load(f)
     return ScrapyConfig(**config_dict)
 
 
-def load_and_validate_meta_config(meta_path):
+def load_and_validate_meta_config(meta_path: str) -> 'MetaConfig':
+    """
+    Load and validate the meta YAML config file using Pydantic.
+
+    Args:
+        meta_path (str): Path to the meta YAML config file.
+
+    Returns:
+        MetaConfig: The validated MetaConfig object.
+    """
     with open(meta_path, "r", encoding="utf-8") as f:
         import yaml
         raw_meta = yaml.safe_load(f)
@@ -29,6 +57,12 @@ def validate_config(path: str) -> None:
     """
     Pre-flight Pydantic validation of base + optional meta config.
     Raises ValidationError (or other) on failure.
+
+    Args:
+        path (str): Path to the YAML config file.
+
+    Returns:
+        None
     """
     load_and_validate_base_config(path)
     meta_path = path.replace(".yaml", "_meta.yaml")
@@ -69,7 +103,7 @@ class Filters(BaseModel):
     pagination: bool
     container_path: str
     attributes: FilterAttributes
-    filter_section: List[FilterSection]
+    filter_section: Optional[List[FilterSection]]
 
     @field_validator("container_path")
     def validate_container_path(cls, v):
