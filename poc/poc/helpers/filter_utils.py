@@ -2,8 +2,9 @@
 import scrapy
 from typing import Any, Dict, Generator
 from poc.logging_config import generic_logger
-from poc.utils import convert_absolute_url, parse_selector_expression
+from poc.utils import build_from_url_template, convert_absolute_url, parse_selector_expression, is_selector
 from poc.helpers.cache_utils import is_cached, load_cached_html
+import re
 
 
 def apply_anchor_href_filters(
@@ -78,7 +79,7 @@ def apply_anchor_href_filters(
                 })
 
                 if spider.cache_data and is_cached(spider.config_file_basename, filtered_url):
-                    spider.logger.info(
+                    generic_logger.info(
                         "[CACHE] Loading cached HTML for filtered URL: %s", filtered_url
                     )
                     cached_html = load_cached_html(
@@ -135,7 +136,7 @@ def apply_anchor_href_filters(
                 })
 
                 if spider.cache_data and is_cached(spider.config_file_basename, filtered_url):
-                    spider.logger.info(
+                    generic_logger.info(
                         "[CACHE] Loading cached HTML for filtered URL: %s", filtered_url
                     )
                     cached_html = load_cached_html(
@@ -155,3 +156,93 @@ def apply_anchor_href_filters(
                         callback=response.request.callback,
                         dont_filter=True
                     )
+
+
+def apply_query_param_filters(
+    response: scrapy.http.Response,
+    spider: Any,
+    filter_config: Dict[str, Any],
+    headers: Dict[str, str]
+) -> Generator[scrapy.Request, None, None]:
+    """
+    Dynamically builds filter-URL queries based on:
+      - an optional base-URL override or relative path in filter_config["url_format"]
+      - literal fragments and selector-expressions concatenated with '+'
+
+    Config keys:
+      - container_path    : selector for each filter input (e.g. checkboxes)
+      - url_format        : fragments joined by '+', e.g.
+                             'css(::attr(name))' + '=' + 'css(::attr(value))'
+                           or a full URL override:
+                             'https://…html' + '?' + 'css(::attr(name))' + '=' + …
+      - filterName_path   : selector for the filter’s name
+      - filterValue_path  : selector for the filter’s value
+      - include           : optional list of {"filterName":…, "filterValue":[…]}
+    """
+    container_expr   = filter_config.get("container_path")
+    raw_template     = filter_config.get("url_format", "").strip()
+    filter_name_sel  = filter_config.get("filterName_path")
+    filter_value_sel = filter_config.get("filterValue_path")
+    include_filters  = filter_config.get("include", [])
+
+    if not container_expr or not raw_template:
+        generic_logger.warning("[FILTER] Missing container_path or url_format in config.")
+        return
+
+    for container in parse_selector_expression(container_expr, response):
+        try:
+            # 1) extract the name & value
+            filter_name = (
+                parse_selector_expression(filter_name_sel, container)
+                    .get(default="").strip()
+                if filter_name_sel else ""
+            )
+            filter_value = (
+                parse_selector_expression(filter_value_sel, container)
+                    .get(default="").strip()
+                if filter_value_sel else ""
+            )
+
+            # 2) optional include-list check
+            if include_filters:
+                allowed = False
+                for inc in include_filters:
+                    inc_field  = inc.get("filterName", "")
+                    inc_values = inc.get("filterValue") or []
+                    if filter_name != inc_field:
+                        continue
+                    if not inc_values or filter_value in inc_values:
+                        allowed = True
+                        break
+                if not allowed:
+                    continue
+
+            # 3) build the URL from your '+'-delimited template
+            full_url = build_from_url_template(container, raw_template, response.url)
+            generic_logger.info(f"[FILTER] {filter_name} = {filter_value} → {full_url}")
+
+            # 4) carry over & update meta for caching
+            meta = response.meta.copy()
+            meta.update({
+                "filtered_applied": True,
+                "filter_field":    filter_name,
+                "filter_label":    filter_value
+            })
+            if getattr(spider, "cache_data", False) and is_cached(spider.config_file_basename, full_url):
+                cached = load_cached_html(spider.config_file_basename, full_url)
+                meta["cached_html"] = cached
+                generic_logger.info(f"[CACHE] Using cached HTML for: {full_url}")
+
+            # 5) yield the new request
+            yield scrapy.Request(
+                url=full_url,
+                headers=headers,
+                meta=meta,
+                callback=response.request.callback,
+                dont_filter=True
+            )
+
+        except Exception as e:
+            generic_logger.warning(
+                f"[FILTER] Failed to apply query-param filter: {e}", exc_info=True
+            )

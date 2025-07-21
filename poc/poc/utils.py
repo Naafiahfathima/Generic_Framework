@@ -112,6 +112,9 @@ def extract_and_filter_records(
 
     return filtered_records
 
+def is_selector(expr: str) -> bool:
+        e = expr.strip().lower()
+        return e.startswith("xpath(") or e.startswith("css(") or e.startswith("regex(")
 
 def parse_selector_expression(
     expr: str,
@@ -166,3 +169,36 @@ def parse_selector_expression(
         return Wrapper(matches)
     else:
         raise ValueError(f"Unsupported selector type: {selector_type}")
+
+
+def build_from_url_template(container, raw: str, response_url: str) -> str:
+    """
+    Build a URL by concatenating literal fragments and selector expressions, split on '+'.
+    """
+    # 1) split into fragments
+    frags = [f.strip() for f in re.split(r"\s*\+\s*", raw.strip()) if f.strip()]
+    parts = []
+    for frag in frags:
+        # strip optional surrounding quotes
+        token = re.sub(r'^(["\'])(.*)\1$', r"\2", frag)
+        if is_selector(token):
+            val = parse_selector_expression(token, container).get(default="").strip()
+            if not val:
+                generic_logger.warning(f"[URL_BUILDER] Selector {token!r} returned nothing")
+            parts.append(val)
+        else:
+            parts.append(token)
+
+    dynamic = "".join(parts)
+    # 2) pick branch
+    lower = dynamic.lower()
+    if lower.startswith("http://") or lower.startswith("https://"):
+        return dynamic
+    if dynamic.startswith("/"):
+        # root-relative
+        return convert_absolute_url(dynamic, container.response)  # or pass in response instead of container
+    # query-only → attach to base
+    base = response_url.split("?", 1)[0]
+    if dynamic.startswith("?"):
+        return f"{base}{dynamic}"
+    return f"{base}?{dynamic}"

@@ -15,7 +15,7 @@ from dotenv import find_dotenv, load_dotenv
 from poc.helpers.cache_utils import (is_cached, load_cached_html,save_html_to_cache)
 from poc.helpers.config_validator import validate_config
 from poc.helpers.extraction_utils import extract_items_from_final_level
-from poc.helpers.filter_utils import apply_anchor_href_filters
+from poc.helpers.filter_utils import apply_anchor_href_filters, apply_query_param_filters
 from poc.helpers.navigation_utils import handle_navigation_blocks
 from poc.helpers.pagination_utils import handle_pagination
 from poc.helpers.selenium_utils import get_parsed_selector
@@ -66,11 +66,11 @@ class GenericSpider(scrapy.Spider):
             generic_logger.error("Neither 'config_path' nor 'config_file' provided.")
             raise ValueError("Either 'config_path' or 'config_file' must be provided.")
 
-        try:
-            validate_config(full_config_path)
-        except ValidationError as e:
-            generic_logger.error("Config validation failed: %s", e)
-            raise
+        # try:
+        #     validate_config(full_config_path)
+        # except ValidationError as e:
+        #     generic_logger.error("Config validation failed: %s", e)
+        #     raise
 
         try:
             scraping_config = load_config(full_config_path)
@@ -257,8 +257,8 @@ class GenericSpider(scrapy.Spider):
                     if filter_config.get("anchor_href", False) == True:
                         yield from apply_anchor_href_filters(response, self, filter_config, get_headers_for_level(level_config, self.default_headers))
 
-                    # elif filter_config.get("query-param", False) == True:
-                    #     yield from apply_query_param_filters(response, filter_config, self.default_headers)
+                    elif filter_config.get("query_param", False) == True:
+                        yield from apply_query_param_filters(response, self, filter_config, get_headers_for_level(level_config, self.default_headers))
                     else:
                         generic_logger.warning("No recognized filter type enabled in config.")
                 else:

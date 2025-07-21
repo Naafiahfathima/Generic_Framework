@@ -3,7 +3,7 @@ import scrapy
 from typing import Any, Dict, Generator
 from poc.helpers.cache_utils import is_cached, load_cached_html
 from poc.logging_config import generic_logger
-from poc.utils import convert_absolute_url, is_url_field, parse_selector_expression
+from poc.utils import build_from_url_template, convert_absolute_url, is_selector, is_url_field, parse_selector_expression
 
 
 def handle_navigation_blocks(
@@ -80,10 +80,25 @@ def handle_navigation_blocks(
         next_level_config = config.get(f"level_{current_level + 1}")
 
         if next_url_expr and next_level_config:
-            next_url = parse_selector_expression(
-                next_url_expr, container).get()
+            raw_next = block_config.get("next_level_url", "").strip()
+            next_url = None
+
+            if is_selector(raw_next):
+                # Case A: simple selector → extract & join
+                fragment = (
+                    parse_selector_expression(raw_next, container)
+                    .get(default="")
+                    .strip()
+                )
+                if fragment:
+                    next_url = convert_absolute_url(fragment, response)
+
+            else:
+                # Case B: URL override + query-template
+                # e.g. "https://...html+css(::attr(name))=css(::attr(value))&fsrc=css(::attr(rev))"
+                next_url = build_from_url_template(container, raw_next, response.url)
+
             if next_url:
-                next_url = convert_absolute_url(next_url, response)
                 generic_logger.debug("Following next level URL: %s", next_url)
                 if spider.cache_data and is_cached(spider.config_file_basename, next_url):
                     generic_logger.info(
