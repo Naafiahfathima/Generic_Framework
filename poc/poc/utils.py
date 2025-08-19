@@ -3,8 +3,10 @@ import json
 import re
 from typing import Any, Callable, Dict, List, Optional, Union
 
+import jmespath
 import validators
 import yaml
+from poc.helpers.transformation_utils import TRANSFORM_FUNCTIONS
 from poc.logging_config import generic_logger
 
 
@@ -28,7 +30,7 @@ def load_config(path: Optional[str] = None) -> Dict[str, Any]:
     Returns:
         Dict[str, Any]: The loaded configuration as a dictionary.
     """
-    with open(path, 'r') as f:
+    with open(path, 'r', encoding="utf-8") as f:
         return yaml.safe_load(f)
 
 
@@ -116,59 +118,144 @@ def is_selector(expr: str) -> bool:
         e = expr.strip().lower()
         return e.startswith("xpath(") or e.startswith("css(") or e.startswith("regex(")
 
-def parse_selector_expression(
-    expr: str,
-    container: Any,
-    default_type: str = "xpath"
-) -> Any:
-    """
-    Parses and evaluates a selector expression like 'xpath("//div")', 'css(".title")', or 'regex("\\d+")'.
-    Defaults to xpath if no prefix is given.
-    Returns an object with a `.get(default)` method for compatibility.
-    Args:
-        expr (str): The selector expression.
-        container (Any): The selector or response to apply the expression to.
-        default_type (str): The default selector type if not specified.
-    Returns:
-        Any: The selector result or a Wrapper with .get()/.getall().
-    """
+def parse_selector_expression(expr: Union[str, List[str]], container, default_type: str = "xpath"):
     class Wrapper:
         def __init__(self, results):
-            self.results = results
+            self.results = results if isinstance(results, list) else [results]
 
         def get(self, default=""):
-            return self.results[0] if self.results else default
+            if not self.results:
+                return default
+            val = self.results[0]
+
+            # SelectorList → string
+            if hasattr(val, "getall"):
+                return "".join(val.getall()) or default
+
+            # Selector → prefer its text(), then fallback to .get()
+            if hasattr(val, "xpath"):
+                texts = val.xpath("text()").getall()
+                try:
+                    out = "".join(texts) if texts else (val.get() or "")
+                except TypeError:
+                    out = "".join(texts) if texts else (val.get() or "")
+                return out
+
+            # plain string or other types
+            return val if isinstance(val, str) else (str(val) if val is not None else default)
 
         def getall(self):
             return self.results
 
+        def __iter__(self):
+            return iter(self.results)
+
         def __len__(self):
             return len(self.results)
 
-    if not expr:
-        return Wrapper([])
+        def __repr__(self):
+            return repr(self.results)
 
-    expr = expr.strip()
-    match = re.match(r"^(xpath|css|regex)\((.*)\)$", expr, re.IGNORECASE)
-    if match:
-        selector_type, inner_expr = match.groups()
-        selector_type = selector_type.lower()
-        inner_expr = inner_expr.strip().strip('"\'')
-    else:
-        selector_type, inner_expr = default_type.lower(), expr
+    def evaluate_expression(expr_str, container_input):
+        expr_str = expr_str.strip()
 
-    if selector_type == "xpath":
-        return container.xpath(inner_expr)
-    elif selector_type == "css":
-        return container.css(inner_expr)
-    elif selector_type == "regex":
-        html = container.get() if hasattr(container, "get") else str(container)
-        matches = re.findall(inner_expr, html)
-        generic_logger.debug(
-            f"[REGEX DEBUG] Pattern: {inner_expr} | Matches found: {matches}")
-        return Wrapper(matches)
-    else:
-        raise ValueError(f"Unsupported selector type: {selector_type}")
+        prefix_match = re.match(r"^(xpath|css|regex|json)\(", expr_str, re.IGNORECASE)
+        if prefix_match:
+            selector_type = prefix_match.group(1).lower()
+            opening = prefix_match.end() - 1  
+            depth = 1
+            i = opening + 1
+
+            while i < len(expr_str) and depth > 0:
+                if expr_str[i] == "(":
+                    depth += 1
+                elif expr_str[i] == ")":
+                    depth -= 1
+                i += 1
+            
+            inner_expr = expr_str[opening + 1 : i - 1].strip().strip('"\'')
+            transform_part = expr_str[i:]
+        else:
+            selector_type, inner_expr = default_type.lower(), expr_str
+            transform_part = ""
+
+        
+        results = []
+
+        if selector_type == "xpath":
+            results = container_input.xpath(inner_expr)
+
+        elif selector_type == "css":
+            results = container_input.css(inner_expr)
+
+        elif selector_type == "regex":
+            html = container_input.get() if hasattr(container_input, "get") else str(container_input)
+            cleaned_pattern = inner_expr.strip()
+            generic_logger.info(f"[REGEX PARSE] Cleaned pattern: {cleaned_pattern}")
+            try:
+                pattern = re.compile(cleaned_pattern)
+                matches = pattern.findall(html)
+                generic_logger.info(f"[REGEX MATCHES] Pattern: {cleaned_pattern} | Matches: {matches}")
+                results = matches if matches else []
+            except Exception as e:
+                generic_logger.error(f"[REGEX ERROR] Pattern compile failed: {cleaned_pattern!r} | {e}")
+                results = []
+
+        elif selector_type == "json":
+            try:
+                if isinstance(container_input, str):
+                    data = json.loads(container_input)
+                elif hasattr(container_input, "get") and not isinstance(container_input, (dict, list)):
+                    data = json.loads(container_input.get())
+                else:
+                    data = container_input
+
+                results = jmespath.search(inner_expr, data)
+                if results is None:
+                    results = []
+                elif not isinstance(results, list):
+                    results = [results]
+
+            except Exception as e:
+                generic_logger.error(f"[JSON EXPR ERROR] {expr_str} | {e}")
+                results = []
+
+        else:
+            raise ValueError(f"Unsupported selector type: {selector_type}")
+
+        
+        if transform_part:
+            transform_chain = re.findall(r'\.(\w+)\((.*?)\)', transform_part)
+            transformed = []
+
+            for val in results if isinstance(results, list) else [results]:
+                base_value = str(val)
+                for func_name, args_str in transform_chain:
+                    func = TRANSFORM_FUNCTIONS.get(func_name)
+                    if not func:
+                        generic_logger.warning(f"[TRANSFORM] Unsupported function: {func_name}")
+                        continue
+                    try:
+                        args = eval(f"[{args_str}]") if args_str else []
+                        generic_logger.info(f"[TRANSFORM APPLY] {func_name}({args}) on {base_value!r}")
+                        base_value = func(base_value, *args)
+                    except Exception as e:
+                        generic_logger.warning(f"[TRANSFORM ERROR] {func_name}({args_str}) failed on {base_value!r}: {e}")
+                transformed.append(base_value)
+
+            return Wrapper(transformed)
+
+        
+        return Wrapper(results)
+
+    if isinstance(expr, list):
+        result = container
+        for i, sub_expr in enumerate(expr):
+            generic_logger.info(f"[CHAIN DEBUG] Step {i + 1}: {sub_expr}")
+            result = evaluate_expression(sub_expr, result)
+        return result if isinstance(result, Wrapper) else Wrapper(result)
+
+    return evaluate_expression(expr, container)
 
 
 def build_from_url_template(container, raw: str, response_url: str) -> str:

@@ -6,9 +6,11 @@ capable of multi-level navigation, filtering, pagination, and extraction based o
 It supports caching.
 """
 
+import json
 import os
 import time
 from typing import Any, Dict, Generator, Optional
+from urllib.parse import urlencode
 
 import scrapy
 from dotenv import find_dotenv, load_dotenv
@@ -105,23 +107,32 @@ class GenericSpider(scrapy.Spider):
         """
         if not self.start_urls:
             generic_logger.warning("No start URLs defined in configuration.")
+        params = self.config.get("params", {}) or {}
+        headers = get_headers_for_level(self.config.get("level_0", {}), self.default_headers)
+
+        
         for url in self.start_urls:
+            full_url = f"{url}?{urlencode(params, doseq=True)}" if params else url
+            meta = {"level": 0}
+            if params:
+                meta["params"] = params
             if self.cache_data and is_cached(self.config_file_basename, url):
                 generic_logger.info("Loading cached HTML for: %s", url)
-                cached_html = load_cached_html(self.config_file_basename, url)
+                meta["cached_html"] = load_cached_html(self.config_file_basename, full_url)
+
                 yield scrapy.Request(
-                    url=url,
-                    headers=get_headers_for_level(self.config.get("level_0", {}), self.default_headers),
-                    meta={"level": 0, "cached_html": cached_html},
+                    url=full_url,
+                    headers=headers,
+                    meta=meta,
                     callback=self.parse,
                     dont_filter=True
                 )
             else:
-                generic_logger.debug("Requesting fresh URL: %s", url)
+                generic_logger.debug("Requesting fresh URL: %s", full_url)
                 yield scrapy.Request(
-                    url,
-                    headers=get_headers_for_level(self.config.get("level_0", {}), self.default_headers),
-                    meta={"level": 0},
+                    url=full_url,
+                    headers=headers,
+                    meta=meta,
                     callback=self.parse
                 )
 
@@ -179,11 +190,26 @@ class GenericSpider(scrapy.Spider):
             t1 = time.time()
             generic_logger.info("Time to load cache: %.3fs", t1 - start_time)
             current_level = response.meta.get("level", 0)
+            level_config = self.config.get(f"level_{current_level}")
+            response.meta.setdefault("start_url", response.url)
             parent_data = response.meta.get("parent_item", {})
             generic_logger.info("Parsing level %s for URL: %s", current_level, response.url)
 
-            level_config = self.config.get(f"level_{current_level}")
-            parsed_html = get_parsed_selector(response, level_config)
+            # if response is JSON, load it into a dict here ──
+            content_type = response.headers.get("Content-Type", b"").decode().lower()
+            if "application/json" in content_type:
+                try:
+                    parsed_html = json.loads(response.text)
+                    generic_logger.info("[JSON RESPONSE] top‐level keys: %s", list(parsed_html.keys()))
+                except Exception as e:
+                    generic_logger.error("[JSON PARSE ERROR] %s", e)
+                    parsed_html = {}
+            else:
+                # ── fall back to your existing HTML/script logic ──
+                if level_config.get("script_container"):
+                    parsed_html = response 
+                else:
+                    parsed_html = get_parsed_selector(response, level_config)
             t2 = time.time()
             generic_logger.info("Time to parse HTML: %.3fs", t2 - t1)
 
